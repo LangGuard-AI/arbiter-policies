@@ -83,16 +83,5 @@ export function runOpa(opaPath, args) {
 
 export const ruleNames = (ast) => new Set((ast.rules ?? []).map((r) => r.head.ref?.[0]?.value ?? r.head.name));
 
-const withoutComment = (line) => line.replace(/#.*$/, '');
-
-// The verdict rule of the Arbiter Core service, kept line for line: a deny rule, or no ask rule, gives BLOCK.
-export function verdictOf(source) {
-	const kinds = new Set();
-	for (const line of source.split(/\r?\n/)) {
-		const kind = /^(deny|ask|allow)\b/.exec(withoutComment(line))?.[1];
-		if (kind) kinds.add(kind);
-	}
-	return kinds.has('deny') || !kinds.has('ask') ? 'BLOCK' : 'ASK';
-}
 
 export const readText = (path) => readFileSync(path, 'utf8');
