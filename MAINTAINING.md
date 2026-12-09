@@ -1,5 +1,42 @@
 # Maintain the library
 
+No workflow runs in this repository. The maintainer runs the check on each proposed change before approval. A merge to `main` is the publication: the Arbiter Core service reads `main` and shows the change in the Policy library.
+
+## Check a proposed change
+
+Run the copy of `tools/check.mjs` from `main`, not the copy in the proposed change. A proposed change can edit `tools/`, and its own copy can skip a rule.
+
+1. Update your clone of `main`:
+
+	```sh
+	git switch main
+	git pull --ff-only
+	```
+
+2. Put the head of the proposed change in a separate directory. Replace `<n>` with its number:
+
+	```sh
+	git fetch origin pull/<n>/head:review-<n>
+	git worktree add ../review-<n> review-<n>
+	```
+
+3. From the clone of `main`, run the check on that directory:
+
+	```sh
+	OPA=/path/to/opa node tools/check.mjs --tree ../review-<n> --base . --community-pr --review-out ../review-<n>.md
+	```
+
+	`--community-pr` refuses a change that touches more than one directory below `community/`, or a file outside `community/`. Leave it out only for a maintainer change to `tools/`, `schema/` or `default/`.
+
+4. If the check fails, `../review-<n>.md` has the problems in words that the contributor can read. Use that text in a "changes requested" review.
+5. Remove the directory when you are done:
+
+	```sh
+	git worktree remove ../review-<n>
+	```
+
+The Arbiter Core service checks a policy before it sends it from the portal, and checks each policy again when it reads `main`. These checks do not replace your check before approval.
+
 ## Review a community policy
 
 The check must pass before you review. Then read the Rego and the examples:
@@ -21,11 +58,11 @@ To accept a policy, approve and merge the change. To refuse it, close the change
 
 ## Change a default policy
 
-Default policies come from Arbiter Core. Change the Rego in Arbiter Core first and copy it here byte for byte, or change it here and update the vendored copy in Arbiter Core. Add 1 to `version` when `policy.rego` changes.
+Default policies come from Arbiter Core. Change the Rego in Arbiter Core first and copy it here byte for byte, or change it here and update the vendored copy in Arbiter Core. When `policy.rego` changes, add 1 to `version` in `policy.json` and add an entry with the new version and SHA-256 to `history.json`.
 
 ## Withdraw a policy
 
-Set `status: withdrawn` in `policy.json`. Do not delete the directory. Users who have the policy keep it and see a warning.
+Set `"status": "withdrawn"` in `policy.json`. Do not delete the directory. Users who have the policy keep it and see a warning.
 
 ## Change the OPA version
 
@@ -38,5 +75,5 @@ Set `status: withdrawn` in `policy.json`. Do not delete the directory. Users who
 		> capabilities.json
 	```
 
-3. Set `OPA_SHA256` in `.github/workflows/check.yml` to the SHA-256 of `opa_linux_amd64_static` of the new version.
-4. Run `tools/check.mjs` and the tool tests with the new binary.
+3. Run `tools/check.mjs` and the tool tests with the new binary.
+4. Tell the Arbiter Core developers. The service compiles community policies with its own OPA version.
