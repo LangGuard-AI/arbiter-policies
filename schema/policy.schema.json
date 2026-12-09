@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "policy.yaml",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "title",
+    "description",
+    "version",
+    "min_engine",
+    "status"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "title": {
+      "type": "string",
+      "pattern": "^[\\x20-\\x7E]{1,80}$"
+    },
+    "description": {
+      "type": "string",
+      "pattern": "^[\\p{L}\\p{N}\\p{M}\\p{P}\\p{S} ]{1,200}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "min_engine": {
+      "type": "string",
+      "pattern": "^\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}(-[0-9A-Za-z.]{1,20})?$"
+    },
+    "author": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{N} .'-]{0,39}$"
+    },
+    "default_on": {
+      "type": "boolean"
+    },
+    "status": {
+      "enum": [
+        "active",
+        "withdrawn"
+      ]
+    }
+  }
+}
