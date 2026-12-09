@@ -58,7 +58,15 @@ To accept a policy, approve and merge the change. To refuse it, close the change
 
 ## Change a default policy
 
-Default policies come from Arbiter Core. Change the Rego in Arbiter Core first and copy it here byte for byte, or change it here and update the vendored copy in Arbiter Core. When `policy.rego` changes, add 1 to `version` in `policy.json` and add an entry with the new version and SHA-256 to `history.json`.
+The directory `default/` is the source of the default policies. A merge to `main` that changes it changes what connected machines enforce, with no new release of Arbiter Core: the Arbiter Core service reads `main`, checks the default policies as one set, and each engine takes the new set at its next check-in. Review such a change as a change to enforcement on every connected machine.
+
+1. Change `policy.rego`. Add 1 to `version` in `policy.json`, and add an entry with the new version and SHA-256 to `history.json`.
+2. If the change needs input that only a later engine sends, set `min_engine` in `policy.json` to the first version of that engine. If a change to `default/_engine/` needs a later engine, set `min_engine` in `library.json`. An engine with a lower version keeps the set that it has.
+3. Run `tools/check.mjs` on the tree. It compiles the default policies together and runs their tests.
+
+The service refuses a set that does not pass its check, and an engine refuses a set that does not compile with its own OPA. In both cases the last good set stays in force.
+
+Arbiter Core has a vendored copy of `default/` for an engine that never connected. Tell the Arbiter Core developers after the merge, so that they move the vendored copy to the new commit.
 
 ## Withdraw a policy
 

@@ -120,7 +120,9 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 	} catch (e) {
 		return [problem('library', 'library.json', '', String(e))];
 	}
-	if (library?.schema !== 1 || typeof library.opa !== 'string') problems.push(problem('library', 'library.json'));
+	const minEngine = schema.properties.min_engine.pattern;
+	const versionOk = library?.min_engine === undefined || (typeof library.min_engine === 'string' && new RegExp(minEngine).test(library.min_engine));
+	if (library?.schema !== 1 || typeof library.opa !== 'string' || !versionOk) problems.push(problem('library', 'library.json'));
 	const version = /Version: (\S+)/.exec(runOpa(opaPath, ['version']).out)?.[1];
 	if (version !== library.opa) return [...problems, problem('opa_version', 'library.json', '', 'opa ' + version + ', pin ' + library.opa)];
 

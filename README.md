@@ -20,7 +20,7 @@ Each policy is one directory with four files. The directory name is the policy i
 
 `default/_engine/decision.rego` is the engine code that combines the default policies into one decision. It is not a policy.
 
-`library.json` gives the OPA version that every policy must compile and pass its tests with. `capabilities.json` is the OPA capabilities file of that version without `http.send`, `net.lookup_ip_addr` and `opa.runtime`. A policy that calls one of them does not compile.
+`library.json` gives the OPA version that every policy must compile and pass its tests with. It can also give `min_engine`: the first engine version that can take the default policies. `capabilities.json` is the OPA capabilities file of that version without `http.send`, `net.lookup_ip_addr` and `opa.runtime`. A policy that calls one of them does not compile.
 
 ## The verdict of a policy
 

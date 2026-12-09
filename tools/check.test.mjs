@@ -78,6 +78,12 @@ test('library: library.json names schema 1 and an opa version', () => {
 	refused('library', { 'library.json': 'schema: 1\nopa: "' + pin + '"\n' });
 });
 
+test('library: min_engine of library.json, when it is there, is a version', () => {
+	accepted({ 'library.json': json({ schema: 1, opa: pin, min_engine: '0.2.0' }) });
+	refused('library', { 'library.json': json({ schema: 1, opa: pin, min_engine: 'next' }) });
+	refused('library', { 'library.json': json({ schema: 1, opa: pin, min_engine: 2 }) });
+});
+
 test('json: policy.json is JSON', () => {
 	accepted({ 'community/demo-policy/policy.json': communityMeta({ title: 'Demo: one' }) });
 	refused('json', { 'community/demo-policy/policy.json': 'schema: 1\ntitle: Demo\n' });
