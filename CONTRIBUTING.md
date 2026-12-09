@@ -25,7 +25,7 @@ Arbiter Core checks the policy before it sends it. If a rule below fails, the po
 
 `tools/check.mjs` applies these rules. A maintainer does not merge a change that breaks one.
 
-- The id is the directory name. It has 1 to 63 characters from `a-z`, `0-9` and `-`, and starts with a letter or a digit. No other policy has the same id.
+- The id is the directory name. It has 1 to 63 characters from `a-z`, `0-9` and `-`, and starts with a letter or a digit. No other policy has the same id. The id `submissions` is reserved.
 - The package is `arbiter.custom.<id>`, with each `-` written as `_`.
 - The first lines of `policy.rego` have a `# description:` comment with the same text as `description` in `policy.json`.
 - The module defines a `deny` rule, an `ask` rule, or both. It does not define an `allow` rule.

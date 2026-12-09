@@ -3,7 +3,7 @@ import { readFileSync, existsSync, readdirSync, statSync, writeFileSync } from '
 import { join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { TIERS, ID_RE, sha256, snake, validate, listPolicies, runOpa, ruleNames, readText } from './lib.mjs';
+import { TIERS, isPolicyId, sha256, snake, validate, listPolicies, runOpa, ruleNames, readText } from './lib.mjs';
 
 // The contributor sees these texts as review notes. Keep them free of hosting-service words.
 const MESSAGES = {
@@ -12,7 +12,7 @@ const MESSAGES = {
 	json: () => 'policy.json is not valid JSON.',
 	schema: (d) => 'policy.json has a field that is missing or not valid: ' + d + '.',
 	tier_fields: (d) => 'policy.json has a field that is not correct for this kind of policy: ' + d + '.',
-	id: () => 'The policy name must use only a-z, 0-9 and "-", and must start with a letter or a digit.',
+	id: () => 'The policy name must use only a-z, 0-9 and "-", and must start with a letter or a digit. The name "submissions" is reserved.',
 	id_taken: () => 'Another policy has the same name. Choose a different name.',
 	package: (d) => 'The package line must be "package ' + d + '".',
 	description: () => 'The "# description:" comment at the top of the policy must be the same text as the description.',
@@ -133,14 +133,14 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 	const basePolicies = new Map(base ? listPolicies(base).map((p) => [p.rel, p]) : []);
 	const seen = new Map();
 	for (const p of policies) {
-		if (!ID_RE.test(p.id)) problems.push(problem('id', p.rel));
+		if (!isPolicyId(p.id)) problems.push(problem('id', p.rel));
 		if (seen.has(p.id)) problems.push(problem('id_taken', p.rel, '', 'also ' + seen.get(p.id)));
 		seen.set(p.id, p.rel);
 	}
 
 	const defaultRego = [];
 	for (const p of policies) {
-		if (!ID_RE.test(p.id)) continue;
+		if (!isPolicyId(p.id)) continue;
 		const regoPath = join(p.dir, 'policy.rego');
 		const source = existsSync(regoPath) ? readText(regoPath) : '';
 		let meta;

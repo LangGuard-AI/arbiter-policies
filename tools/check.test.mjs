@@ -102,6 +102,18 @@ test('id: the directory name must be a valid id', () => {
 	refused('id', { ...files, 'community/Demo_Policy/policy.rego': communityRego(), 'community/Demo_Policy/policy_test.rego': COMMUNITY_TEST, 'community/Demo_Policy/policy.json': json(COMMUNITY_META) });
 });
 
+test('id: the id "submissions" is reserved', () => {
+	const reserved = (text) => text.replaceAll('demo_policy', 'submissions');
+	refused('id', {
+		'community/demo-policy/policy.rego': null,
+		'community/demo-policy/policy_test.rego': null,
+		'community/demo-policy/policy.json': null,
+		'community/submissions/policy.rego': reserved(communityRego()),
+		'community/submissions/policy_test.rego': reserved(COMMUNITY_TEST),
+		'community/submissions/policy.json': json(COMMUNITY_META),
+	});
+});
+
 test('id_taken: an id must be unique across tiers', () => {
 	refused('id_taken', {
 		'default/demo-policy/policy.rego': DEFAULT_REGO.replace('sample_ask', 'demo_policy'),

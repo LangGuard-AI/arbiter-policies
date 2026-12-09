@@ -5,6 +5,9 @@ import { spawnSync } from 'node:child_process';
 
 export const TIERS = { default: 'arbiter.starter.', community: 'arbiter.custom.' };
 export const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+// The Arbiter Core service uses this word in the address of its own pages, so it cannot serve a policy with this id.
+export const RESERVED_ID = 'submissions';
+export const isPolicyId = (id) => ID_RE.test(id) && id !== RESERVED_ID;
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const snake = (id) => id.replaceAll('-', '_');
