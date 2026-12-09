@@ -3,7 +3,7 @@ import { readFileSync, existsSync, readdirSync, statSync, writeFileSync } from '
 import { join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { TIERS, ID_RE, snake, validate, listPolicies, runOpa, ruleNames, readText } from './lib.mjs';
+import { TIERS, ID_RE, sha256, snake, validate, listPolicies, runOpa, ruleNames, readText } from './lib.mjs';
 
 // The contributor sees these texts as review notes. Keep them free of hosting-service words.
 const MESSAGES = {
@@ -24,10 +24,21 @@ const MESSAGES = {
 	examples: () => 'Give at least one example that expects a match and one example that expects no match.',
 	test_failed: (d) => (d ? 'An example does not give the expected result: ' + d + '.' : 'A test of the policy does not pass.'),
 	version: (d) => 'The version must be ' + d + '.',
+	history: () => 'history.json must list each version of policy.rego with its SHA-256, from version 1 to the current version, and keep each earlier entry.',
 	path_gate: () => 'A submission can change the files of one community policy only.',
 };
 
 const readJson = (path) => JSON.parse(readText(path));
+
+function readHistory(dir) {
+	try {
+		return readJson(join(dir, 'history.json'));
+	} catch {
+		return null;
+	}
+}
+
+const sameEntry = (a, b) => a?.version === b.version && a?.sha256 === b.sha256;
 
 const problem = (code, where, detail = '', log = '') => ({ code, where, message: MESSAGES[code](detail), log });
 
@@ -101,6 +112,7 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 	const problems = [];
 	const caps = join(tree, 'capabilities.json');
 	const schema = JSON.parse(readText(join(tree, 'schema/policy.schema.json')));
+	const historySchema = JSON.parse(readText(join(tree, 'schema/history.schema.json')));
 
 	let library;
 	try {
@@ -146,6 +158,16 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 			: [typeof meta.author !== 'string' && 'author is required', 'default_on' in meta && 'default_on is not permitted'];
 		if (tierErrors.some(Boolean)) problems.push(problem('tier_fields', p.rel, tierErrors.filter(Boolean).join('; ')));
 
+		const old = basePolicies.get(p.rel);
+		const history = readHistory(p.dir);
+		const baseHistory = old ? readHistory(old.dir) : null;
+		const current = { version: meta.version, sha256: existsSync(regoPath) ? sha256(readFileSync(regoPath)) : null };
+		const historyOk = Array.isArray(history) && history.length > 0 && validate(historySchema, history).length === 0
+			&& history.every((e, i) => e.version === i + 1)
+			&& sameEntry(history.at(-1), current)
+			&& (!Array.isArray(baseHistory) || baseHistory.every((e, i) => sameEntry(history[i], e)));
+		if (!historyOk) problems.push(problem('history', p.rel));
+
 		const pkg = TIERS[p.tier] + snake(p.id);
 		if (/^\s*package\s+([A-Za-z0-9_.]+)/m.exec(source)?.[1] !== pkg) {
 			problems.push(problem('package', p.rel, pkg));
@@ -154,7 +176,6 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 		if (Buffer.byteLength(source) > 64 * 1024) problems.push(problem('size', p.rel));
 		if (!/^[\t\n\r\P{C}]*$/u.test(source)) problems.push(problem('control', p.rel));
 
-		const old = basePolicies.get(p.rel);
 		if (base) {
 			const oldMeta = old && existsSync(join(old.dir, 'policy.json')) ? readJson(join(old.dir, 'policy.json')) : null;
 			const oldSource = old && existsSync(join(old.dir, 'policy.rego')) ? readText(join(old.dir, 'policy.rego')) : null;
