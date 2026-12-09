@@ -1,0 +1,7 @@
+schema: 1
+title: Ask before terraform destroys infrastructure
+description: Asks before terraform or tofu destroys infrastructure, or applies a plan with no review.
+version: 1
+min_engine: 0.1.0
+author: LangGuard
+status: active
