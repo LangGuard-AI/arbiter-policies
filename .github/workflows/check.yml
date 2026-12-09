@@ -1,0 +1,88 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tree to check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          persist-credentials: false
+      # The base copy of tools/ runs on a pull request, so a pull request cannot change its own check.
+      - name: Check out the base
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the pinned opa
+        env:
+          # sha256 of opa_linux_amd64_static for the version in library.yaml. Change both together.
+          OPA_SHA256: 35e3b352e715e80624ead6c89930d8585f6f7d94cdc409eb2a9fe36620dcccba
+        run: |
+          version=$(sed -n 's/^opa: "\(.*\)"$/\1/p' head/library.yaml)
+          curl -fsSL -o "$RUNNER_TEMP/opa" "https://openpolicyagent.org/downloads/v$version/opa_linux_amd64_static"
+          echo "$OPA_SHA256  $RUNNER_TEMP/opa" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/opa"
+      - name: Run the tool tests
+        if: github.event_name == 'push'
+        working-directory: head
+        env:
+          OPA: ${{ runner.temp }}/opa
+        run: node --test tools/*.test.mjs
+      - name: Check the tree
+        env:
+          OPA: ${{ runner.temp }}/opa
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            node head/tools/check.mjs --tree head
+            exit
+          fi
+          set -- --tree head --base base --review-out "$RUNNER_TEMP/review.md"
+          case "$HEAD_REF" in submit/*) community=1 ;; esac
+          [ "$HEAD_REPO" != "$REPO" ] && community=1
+          [ -n "${community:-}" ] && set -- "$@" --community-pr
+          node base/tools/check.mjs "$@"
+      - name: Keep the review text
+        if: failure() && github.event_name == 'pull_request' && startsWith(github.head_ref, 'submit/')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review
+          path: ${{ runner.temp }}/review.md
+          if-no-files-found: ignore
+
+  # A submission gets its problems as a "changes requested" review. The portal shows that text to the contributor.
+  review:
+    needs: check
+    if: failure() && github.event_name == 'pull_request' && startsWith(github.head_ref, 'submit/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review
+          path: review
+      - name: Request changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: gh pr review "$PR" --repo "$REPO" --request-changes --body-file review/review.md

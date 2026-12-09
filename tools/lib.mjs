@@ -85,7 +85,7 @@ export const ruleNames = (ast) => new Set((ast.rules ?? []).map((r) => r.head.re
 
 const withoutComment = (line) => line.replace(/#.*$/, '');
 
-// The cloud rule (services/arbiter-core-cloud/src/policy/validate-custom.ts ruleKinds and verdict), kept line for line.
+// The verdict rule of the Arbiter Core service, kept line for line: a deny rule, or no ask rule, gives BLOCK.
 export function verdictOf(source) {
 	const kinds = new Set();
 	for (const line of source.split(/\r?\n/)) {
