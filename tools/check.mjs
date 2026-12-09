@@ -3,15 +3,15 @@ import { readFileSync, existsSync, readdirSync, statSync, writeFileSync } from '
 import { join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { TIERS, ID_RE, snake, parseYaml, validate, listPolicies, runOpa, ruleNames, readText } from './lib.mjs';
+import { TIERS, ID_RE, snake, validate, listPolicies, runOpa, ruleNames, readText } from './lib.mjs';
 
 // The contributor sees these texts as review notes. Keep them free of hosting-service words.
 const MESSAGES = {
-	opa_version: () => 'The policy engine version of the check is not the version that library.yaml names.',
-	library: () => 'library.yaml is not valid.',
-	yaml: () => 'policy.yaml is not valid: each line must be "key: value".',
-	schema: (d) => 'policy.yaml has a field that is missing or not valid: ' + d + '.',
-	tier_fields: (d) => 'policy.yaml has a field that is not correct for this kind of policy: ' + d + '.',
+	opa_version: () => 'The policy engine version of the check is not the version that library.json names.',
+	library: () => 'library.json is not valid.',
+	json: () => 'policy.json is not valid JSON.',
+	schema: (d) => 'policy.json has a field that is missing or not valid: ' + d + '.',
+	tier_fields: (d) => 'policy.json has a field that is not correct for this kind of policy: ' + d + '.',
 	id: () => 'The policy name must use only a-z, 0-9 and "-", and must start with a letter or a digit.',
 	id_taken: () => 'Another policy has the same name. Choose a different name.',
 	package: (d) => 'The package line must be "package ' + d + '".',
@@ -26,6 +26,8 @@ const MESSAGES = {
 	version: (d) => 'The version must be ' + d + '.',
 	path_gate: () => 'A submission can change the files of one community policy only.',
 };
+
+const readJson = (path) => JSON.parse(readText(path));
 
 const problem = (code, where, detail = '', log = '') => ({ code, where, message: MESSAGES[code](detail), log });
 
@@ -102,13 +104,13 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 
 	let library;
 	try {
-		library = parseYaml(readText(join(tree, 'library.yaml')));
+		library = readJson(join(tree, 'library.json'));
 	} catch (e) {
-		return [problem('library', 'library.yaml', '', String(e))];
+		return [problem('library', 'library.json', '', String(e))];
 	}
-	if (library.schema !== 1 || typeof library.opa !== 'string') problems.push(problem('library', 'library.yaml'));
+	if (library?.schema !== 1 || typeof library.opa !== 'string') problems.push(problem('library', 'library.json'));
 	const version = /Version: (\S+)/.exec(runOpa(opaPath, ['version']).out)?.[1];
-	if (version !== library.opa) return [...problems, problem('opa_version', 'library.yaml', '', 'opa ' + version + ', pin ' + library.opa)];
+	if (version !== library.opa) return [...problems, problem('opa_version', 'library.json', '', 'opa ' + version + ', pin ' + library.opa)];
 
 	if (communityPr) {
 		const dirs = new Set(changedPaths(tree, base).map((p) => /^community\/([^/]+)\//.exec(p)?.[1] ?? '\0'));
@@ -131,13 +133,14 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 		const source = existsSync(regoPath) ? readText(regoPath) : '';
 		let meta;
 		try {
-			meta = parseYaml(readText(join(p.dir, 'policy.yaml')));
+			meta = readJson(join(p.dir, 'policy.json'));
 		} catch (e) {
-			problems.push(problem('yaml', p.rel, '', String(e)));
+			problems.push(problem('json', p.rel, '', String(e)));
 			continue;
 		}
 		const errors = validate(schema, meta);
 		if (errors.length) problems.push(problem('schema', p.rel, errors.map((e) => e.slice(1)).join('; ')));
+		if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) continue;
 		const tierErrors = p.tier === 'default'
 			? [!('default_on' in meta) && 'default_on is required', 'author' in meta && meta.author !== null && 'author is not permitted']
 			: [typeof meta.author !== 'string' && 'author is required', 'default_on' in meta && 'default_on is not permitted'];
@@ -153,7 +156,7 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 
 		const old = basePolicies.get(p.rel);
 		if (base) {
-			const oldMeta = old && existsSync(join(old.dir, 'policy.yaml')) ? parseYaml(readText(join(old.dir, 'policy.yaml'))) : null;
+			const oldMeta = old && existsSync(join(old.dir, 'policy.json')) ? readJson(join(old.dir, 'policy.json')) : null;
 			const oldSource = old && existsSync(join(old.dir, 'policy.rego')) ? readText(join(old.dir, 'policy.rego')) : null;
 			const want = oldMeta === null ? 1 : oldSource === source ? oldMeta.version : oldMeta.version + 1;
 			if (meta.version !== want) problems.push(problem('version', p.rel, String(want)));

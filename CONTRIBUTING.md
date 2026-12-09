@@ -15,7 +15,7 @@ You can send a new policy, or a new version of a community policy, in two ways. 
 ## Send a policy directly
 
 1. Fork this repository.
-2. Add the directory `community/<id>/` with `policy.rego`, `policy_test.rego` and `policy.yaml`. Copy `community/ask-before-terraform-destroy` as a start.
+2. Add the directory `community/<id>/` with `policy.rego`, `policy_test.rego` and `policy.json`. Copy `community/ask-before-terraform-destroy` as a start.
 3. Run the check (see "Check a policy on your computer" in [README.md](README.md)).
 4. Open a pull request that changes only that directory.
 
@@ -25,12 +25,12 @@ You can send a new policy, or a new version of a community policy, in two ways. 
 
 - The id is the directory name. It has 1 to 63 characters from `a-z`, `0-9` and `-`, and starts with a letter or a digit. No other policy has the same id.
 - The package is `arbiter.custom.<id>`, with each `-` written as `_`.
-- The first lines of `policy.rego` have a `# description:` comment with the same text as `description` in `policy.yaml`.
+- The first lines of `policy.rego` have a `# description:` comment with the same text as `description` in `policy.json`.
 - The module defines a `deny` rule, an `ask` rule, or both. It does not define an `allow` rule.
 - The module compiles alone with `capabilities.json`. It cannot use the network.
 - The module reads no `data` other than `data.arbiter.config`.
 - `policy.rego` is 64 KiB or smaller. Its only control characters are tab, line feed and carriage return.
-- `policy.yaml` has `schema: 1`, `title` (1 to 80 printable ASCII characters), `description` (1 to 200 characters), `version`, `min_engine`, `author` and `status: active`. `author` is a display name with no `@` and no web address.
+- `policy.json` has `schema: 1`, `title` (1 to 80 printable ASCII characters), `description` (1 to 200 characters), `version`, `min_engine`, `author` and `status: active`. `author` is a display name with no `@` and no web address.
 - A new policy has `version: 1`. A change to `policy.rego` adds 1 to `version`.
 - A proposed change touches one directory below `community/` and no other file.
 

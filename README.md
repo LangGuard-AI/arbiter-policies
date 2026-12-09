@@ -15,11 +15,11 @@ Each policy is one directory with three files. The directory name is the policy 
 | --- | --- |
 | `policy.rego` | The Rego module. The package is `arbiter.starter.<id>` for a default policy and `arbiter.custom.<id>` for a community policy, with each `-` of the id written as `_`. |
 | `policy_test.rego` | Tests for the module. |
-| `policy.yaml` | The title, the description, the version, the first engine version that reads the input correctly (`min_engine`), the author and the status. `schema/policy.schema.json` gives each field. |
+| `policy.json` | The title, the description, the version, the first engine version that reads the input correctly (`min_engine`), the author and the status. `schema/policy.schema.json` gives each field. |
 
 `default/_engine/decision.rego` is the engine code that combines the default policies into one decision. It is not a policy.
 
-`library.yaml` gives the OPA version that every policy must compile and pass its tests with. `capabilities.json` is the OPA capabilities file of that version without `http.send`, `net.lookup_ip_addr` and `opa.runtime`. A policy that calls one of them does not compile.
+`library.json` gives the OPA version that every policy must compile and pass its tests with. `capabilities.json` is the OPA capabilities file of that version without `http.send`, `net.lookup_ip_addr` and `opa.runtime`. A policy that calls one of them does not compile.
 
 ## The verdict of a policy
 
@@ -31,7 +31,7 @@ Each policy reads the same input: the tool call and, for a shell call, the parse
 
 ## Check a policy on your computer
 
-You need Node.js 24 or later and the OPA binary of the version in `library.yaml`.
+You need Node.js 24 or later and the OPA binary of the version in `library.json`.
 
 ```sh
 OPA=/path/to/opa node tools/check.mjs

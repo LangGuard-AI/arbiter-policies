@@ -9,33 +9,6 @@ export const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const snake = (id) => id.replaceAll('-', '_');
 
-// Flat key: value YAML only. Anything else is an error, so a policy.yaml cannot hide structure the schema does not see.
-export function parseYaml(text) {
-	const out = {};
-	for (const [index, raw] of text.split(/\r?\n/).entries()) {
-		if (/^\s*(#.*)?$/.test(raw)) continue;
-		const m = /^([a-z_]+):[ \t]*(.*?)[ \t]*$/.exec(raw);
-		if (!m) throw new Error('line ' + (index + 1) + ': expected "key: value"');
-		if (Object.hasOwn(out, m[1])) throw new Error('line ' + (index + 1) + ': duplicate key ' + m[1]);
-		out[m[1]] = scalar(m[2], index + 1);
-	}
-	return out;
-}
-
-function scalar(v, line) {
-	if (v.startsWith('"')) return JSON.parse(v);
-	if (v.startsWith("'")) {
-		if (!/^'(?:[^']|'')*'$/.test(v)) throw new Error('line ' + line + ': bad quoted text');
-		return v.slice(1, -1).replaceAll("''", "'");
-	}
-	v = v.replace(/[ \t]+#.*$/, '');
-	if (/^-?\d+$/.test(v)) return Number(v);
-	if (v === 'true' || v === 'false') return v === 'true';
-	if (v === 'null' || v === '~' || v === '') return null;
-	if (/^[[\]{}&*!|>%@`,?:#-]/.test(v) || /: /.test(v)) throw new Error('line ' + line + ': quote this value');
-	return v;
-}
-
 // The JSON Schema keywords that schema/*.schema.json use: type, const, enum, pattern, minimum, required, properties, additionalProperties: false, items.
 export function validate(schema, value, path = '') {
 	const errors = [];

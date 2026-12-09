@@ -1,7 +1,0 @@
-schema: 1
-title: Block reads of secret files
-description: Block reads of .env files, SSH keys and cloud credentials.
-version: 1
-min_engine: 0.1.0
-default_on: true
-status: active

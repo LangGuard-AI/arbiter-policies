@@ -1,7 +1,0 @@
-schema: 1
-title: Ask before writes outside the project
-description: Ask before writes outside the project root.
-version: 1
-min_engine: 0.1.0
-default_on: true
-status: active

@@ -25,11 +25,11 @@ Default policies come from Arbiter Core. Change the Rego in Arbiter Core first a
 
 ## Withdraw a policy
 
-Set `status: withdrawn` in `policy.yaml`. Do not delete the directory. Users who have the policy keep it and see a warning.
+Set `status: withdrawn` in `policy.json`. Do not delete the directory. Users who have the policy keep it and see a warning.
 
 ## Change the OPA version
 
-1. Set `opa` in `library.yaml`.
+1. Set `opa` in `library.json`.
 2. Make `capabilities.json` again with the new binary:
 
 	```sh
