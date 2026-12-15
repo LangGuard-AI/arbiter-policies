@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "title": "Ask before git push",
+  "description": "Ask before git push and force-push.",
+  "version": 1,
+  "min_engine": "0.1.0",
+  "default_on": false,
+  "status": "active"
+}

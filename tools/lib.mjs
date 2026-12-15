@@ -5,36 +5,12 @@ import { spawnSync } from 'node:child_process';
 
 export const TIERS = { default: 'arbiter.starter.', community: 'arbiter.custom.' };
 export const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+// The Arbiter Core service uses this word in the address of its own pages, so it cannot serve a policy with this id.
+export const RESERVED_ID = 'submissions';
+export const isPolicyId = (id) => ID_RE.test(id) && id !== RESERVED_ID;
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const snake = (id) => id.replaceAll('-', '_');
-
-// Flat key: value YAML only. Anything else is an error, so a policy.yaml cannot hide structure the schema does not see.
-export function parseYaml(text) {
-	const out = {};
-	for (const [index, raw] of text.split(/\r?\n/).entries()) {
-		if (/^\s*(#.*)?$/.test(raw)) continue;
-		const m = /^([a-z_]+):[ \t]*(.*?)[ \t]*$/.exec(raw);
-		if (!m) throw new Error('line ' + (index + 1) + ': expected "key: value"');
-		if (Object.hasOwn(out, m[1])) throw new Error('line ' + (index + 1) + ': duplicate key ' + m[1]);
-		out[m[1]] = scalar(m[2], index + 1);
-	}
-	return out;
-}
-
-function scalar(v, line) {
-	if (v.startsWith('"')) return JSON.parse(v);
-	if (v.startsWith("'")) {
-		if (!/^'(?:[^']|'')*'$/.test(v)) throw new Error('line ' + line + ': bad quoted text');
-		return v.slice(1, -1).replaceAll("''", "'");
-	}
-	v = v.replace(/[ \t]+#.*$/, '');
-	if (/^-?\d+$/.test(v)) return Number(v);
-	if (v === 'true' || v === 'false') return v === 'true';
-	if (v === 'null' || v === '~' || v === '') return null;
-	if (/^[[\]{}&*!|>%@`,?:#-]/.test(v) || /: /.test(v)) throw new Error('line ' + line + ': quote this value');
-	return v;
-}
 
 // The JSON Schema keywords that schema/*.schema.json use: type, const, enum, pattern, minimum, required, properties, additionalProperties: false, items.
 export function validate(schema, value, path = '') {
@@ -83,16 +59,5 @@ export function runOpa(opaPath, args) {
 
 export const ruleNames = (ast) => new Set((ast.rules ?? []).map((r) => r.head.ref?.[0]?.value ?? r.head.name));
 
-const withoutComment = (line) => line.replace(/#.*$/, '');
-
-// The verdict rule of the Arbiter Core service, kept line for line: a deny rule, or no ask rule, gives BLOCK.
-export function verdictOf(source) {
-	const kinds = new Set();
-	for (const line of source.split(/\r?\n/)) {
-		const kind = /^(deny|ask|allow)\b/.exec(withoutComment(line))?.[1];
-		if (kind) kinds.add(kind);
-	}
-	return kinds.has('deny') || !kinds.has('ask') ? 'BLOCK' : 'ASK';
-}
 
 export const readText = (path) => readFileSync(path, 'utf8');

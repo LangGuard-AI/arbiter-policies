@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "title": "Block destructive shell commands",
+  "description": "Block rm -rf on home, root and system paths.",
+  "version": 1,
+  "min_engine": "0.1.0",
+  "default_on": true,
+  "status": "active"
+}

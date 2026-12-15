@@ -64,13 +64,13 @@ test_a_root_that_is_a_system_directory_contains_nothing if {
 	}
 }
 
-at_home(path) := {"tool": {"name": "Write", "input": {"file_path": path}}, "workspace": {"root": "/Users/jon"}}
+at_home(path) := {"tool": {"name": "Write", "input": {"file_path": path}}, "workspace": {"root": "/Users/dev"}}
 
 test_a_root_that_is_a_home_directory_contains_the_files_that_are_not_hidden if {
-	every path in ["/Users/jon/.ssh/authorized_keys", ".zshrc", ".config/x/y", "/etc/hosts", "/Users/other/x"] {
+	every path in ["/Users/dev/.ssh/authorized_keys", ".zshrc", ".config/x/y", "/etc/hosts", "/Users/other/x"] {
 		ask == {outside} with input as at_home(path)
 	}
-	every path in ["notes.txt", "/Users/jon/project/src/a.ts", "project/.env.example"] {
+	every path in ["notes.txt", "/Users/dev/project/src/a.ts", "project/.env.example"] {
 		count(ask) == 0 with input as at_home(path)
 	}
 }

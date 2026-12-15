@@ -32,7 +32,7 @@ test_a_home_word_blocks if {
 	denied([rm(["-r", starter.home("~/x")])]) == {hit_home}
 	denied([rm(["--recursive", "--", starter.home("~/x")])]) == {hit_home}
 	denied([rm([starter.home("~"), "-fR"])]) == {hit_home}
-	denied([rm(["-rf", "/Users/jon"])]) == {hit_home}
+	denied([rm(["-rf", "/Users/dev"])]) == {hit_home}
 	denied([starter.cmd("grm", ["-rf", starter.home("~")])]) == {hit_home}
 	denied([rm(["-rf", {"value": "~/$X", "expands": ["home", "variable"]}])]) == {hit_home}
 }
@@ -74,7 +74,7 @@ test_paths_in_the_workspace_have_no_verdict if {
 }
 
 test_a_relative_target_is_placed_by_the_directory_of_the_command if {
-	denied([in_dir("/Users/jon")]) == {hit("rm -rf on a path outside the workspace")}
+	denied([in_dir("/Users/dev")]) == {hit("rm -rf on a path outside the workspace")}
 	denied([in_dir("/")]) == {hit("rm -rf on a system path")}
 	denied([in_dir("/tmp/x/sub")]) == set()
 	denied([starter.cmd_in("rm", ["-rf", starter.expanded("*", "glob")], {"kind": "home", "path": "."})]) == {hit_home}
@@ -136,7 +136,7 @@ mv(args) := starter.cmd("mv", args)
 hit_move_block := hit("mv of a home or system directory")
 
 test_mv_of_the_home_directory_or_a_system_directory_blocks if {
-	every source in [starter.home("~"), starter.home("~/"), starter.expanded("~/*", "home"), "/Users/jon", "/etc", "/usr", "/usr/local/bin", "/opt/homebrew", "/"] {
+	every source in [starter.home("~"), starter.home("~/"), starter.expanded("~/*", "home"), "/Users/dev", "/etc", "/usr", "/usr/local/bin", "/opt/homebrew", "/"] {
 		denied([mv([source, "/tmp/y"])]) == {hit_move_block}
 	}
 	denied([mv(["a", starter.home("~"), "b"])]) == {hit_move_block}
@@ -159,7 +159,7 @@ test_mv_asks_by_the_class_of_its_source if {
 	}
 }
 
-at_home(args) := object.union(starter.bash_input([starter.cmd_in("mv", args, {"kind": "absolute", "path": "/Users/jon"})]), {"workspace": {"root": "/Users/jon"}})
+at_home(args) := object.union(starter.bash_input([starter.cmd_in("mv", args, {"kind": "absolute", "path": "/Users/dev"})]), {"workspace": {"root": "/Users/dev"}})
 
 test_mv_of_a_hidden_file_of_a_home_directory_that_is_the_workspace_asks if {
 	ask == {hit("mv of a hidden file of a home or system directory")} with input as at_home([".ssh", "/tmp/y"])

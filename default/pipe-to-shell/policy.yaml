@@ -1,7 +1,0 @@
-schema: 1
-title: Ask before a remote script runs in a shell
-description: Ask before curl or wget output runs in a shell.
-version: 1
-min_engine: 0.1.0
-default_on: true
-status: active

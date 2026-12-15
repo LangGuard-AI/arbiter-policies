@@ -3,16 +3,16 @@ import { readFileSync, existsSync, readdirSync, statSync, writeFileSync } from '
 import { join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { TIERS, ID_RE, snake, parseYaml, validate, listPolicies, runOpa, ruleNames, readText } from './lib.mjs';
+import { TIERS, isPolicyId, sha256, snake, validate, listPolicies, runOpa, ruleNames, readText } from './lib.mjs';
 
 // The contributor sees these texts as review notes. Keep them free of hosting-service words.
 const MESSAGES = {
-	opa_version: () => 'The policy engine version of the check is not the version that library.yaml names.',
-	library: () => 'library.yaml is not valid.',
-	yaml: () => 'policy.yaml is not valid: each line must be "key: value".',
-	schema: (d) => 'policy.yaml has a field that is missing or not valid: ' + d + '.',
-	tier_fields: (d) => 'policy.yaml has a field that is not correct for this kind of policy: ' + d + '.',
-	id: () => 'The policy name must use only a-z, 0-9 and "-", and must start with a letter or a digit.',
+	opa_version: () => 'The policy engine version of the check is not the version that library.json names.',
+	library: () => 'library.json is not valid.',
+	json: () => 'policy.json is not valid JSON.',
+	schema: (d) => 'policy.json has a field that is missing or not valid: ' + d + '.',
+	tier_fields: (d) => 'policy.json has a field that is not correct for this kind of policy: ' + d + '.',
+	id: () => 'The policy name must use only a-z, 0-9 and "-", and must start with a letter or a digit. The name "submissions" is reserved.',
 	id_taken: () => 'Another policy has the same name. Choose a different name.',
 	package: (d) => 'The package line must be "package ' + d + '".',
 	description: () => 'The "# description:" comment at the top of the policy must be the same text as the description.',
@@ -24,8 +24,21 @@ const MESSAGES = {
 	examples: () => 'Give at least one example that expects a match and one example that expects no match.',
 	test_failed: (d) => (d ? 'An example does not give the expected result: ' + d + '.' : 'A test of the policy does not pass.'),
 	version: (d) => 'The version must be ' + d + '.',
+	history: () => 'history.json must list each version of policy.rego with its SHA-256, from version 1 to the current version, and keep each earlier entry.',
 	path_gate: () => 'A submission can change the files of one community policy only.',
 };
+
+const readJson = (path) => JSON.parse(readText(path));
+
+function readHistory(dir) {
+	try {
+		return readJson(join(dir, 'history.json'));
+	} catch {
+		return null;
+	}
+}
+
+const sameEntry = (a, b) => a?.version === b.version && a?.sha256 === b.sha256;
 
 const problem = (code, where, detail = '', log = '') => ({ code, where, message: MESSAGES[code](detail), log });
 
@@ -99,16 +112,19 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 	const problems = [];
 	const caps = join(tree, 'capabilities.json');
 	const schema = JSON.parse(readText(join(tree, 'schema/policy.schema.json')));
+	const historySchema = JSON.parse(readText(join(tree, 'schema/history.schema.json')));
 
 	let library;
 	try {
-		library = parseYaml(readText(join(tree, 'library.yaml')));
+		library = readJson(join(tree, 'library.json'));
 	} catch (e) {
-		return [problem('library', 'library.yaml', '', String(e))];
+		return [problem('library', 'library.json', '', String(e))];
 	}
-	if (library.schema !== 1 || typeof library.opa !== 'string') problems.push(problem('library', 'library.yaml'));
+	const minEngine = schema.properties.min_engine.pattern;
+	const versionOk = library?.min_engine === undefined || (typeof library.min_engine === 'string' && new RegExp(minEngine).test(library.min_engine));
+	if (library?.schema !== 1 || typeof library.opa !== 'string' || !versionOk) problems.push(problem('library', 'library.json'));
 	const version = /Version: (\S+)/.exec(runOpa(opaPath, ['version']).out)?.[1];
-	if (version !== library.opa) return [...problems, problem('opa_version', 'library.yaml', '', 'opa ' + version + ', pin ' + library.opa)];
+	if (version !== library.opa) return [...problems, problem('opa_version', 'library.json', '', 'opa ' + version + ', pin ' + library.opa)];
 
 	if (communityPr) {
 		const dirs = new Set(changedPaths(tree, base).map((p) => /^community\/([^/]+)\//.exec(p)?.[1] ?? '\0'));
@@ -119,29 +135,40 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 	const basePolicies = new Map(base ? listPolicies(base).map((p) => [p.rel, p]) : []);
 	const seen = new Map();
 	for (const p of policies) {
-		if (!ID_RE.test(p.id)) problems.push(problem('id', p.rel));
+		if (!isPolicyId(p.id)) problems.push(problem('id', p.rel));
 		if (seen.has(p.id)) problems.push(problem('id_taken', p.rel, '', 'also ' + seen.get(p.id)));
 		seen.set(p.id, p.rel);
 	}
 
 	const defaultRego = [];
 	for (const p of policies) {
-		if (!ID_RE.test(p.id)) continue;
+		if (!isPolicyId(p.id)) continue;
 		const regoPath = join(p.dir, 'policy.rego');
 		const source = existsSync(regoPath) ? readText(regoPath) : '';
 		let meta;
 		try {
-			meta = parseYaml(readText(join(p.dir, 'policy.yaml')));
+			meta = readJson(join(p.dir, 'policy.json'));
 		} catch (e) {
-			problems.push(problem('yaml', p.rel, '', String(e)));
+			problems.push(problem('json', p.rel, '', String(e)));
 			continue;
 		}
 		const errors = validate(schema, meta);
 		if (errors.length) problems.push(problem('schema', p.rel, errors.map((e) => e.slice(1)).join('; ')));
+		if (meta === null || typeof meta !== 'object' || Array.isArray(meta)) continue;
 		const tierErrors = p.tier === 'default'
 			? [!('default_on' in meta) && 'default_on is required', 'author' in meta && meta.author !== null && 'author is not permitted']
 			: [typeof meta.author !== 'string' && 'author is required', 'default_on' in meta && 'default_on is not permitted'];
 		if (tierErrors.some(Boolean)) problems.push(problem('tier_fields', p.rel, tierErrors.filter(Boolean).join('; ')));
+
+		const old = basePolicies.get(p.rel);
+		const history = readHistory(p.dir);
+		const baseHistory = old ? readHistory(old.dir) : null;
+		const current = { version: meta.version, sha256: existsSync(regoPath) ? sha256(readFileSync(regoPath)) : null };
+		const historyOk = Array.isArray(history) && history.length > 0 && validate(historySchema, history).length === 0
+			&& history.every((e, i) => e.version === i + 1)
+			&& sameEntry(history.at(-1), current)
+			&& (!Array.isArray(baseHistory) || baseHistory.every((e, i) => sameEntry(history[i], e)));
+		if (!historyOk) problems.push(problem('history', p.rel));
 
 		const pkg = TIERS[p.tier] + snake(p.id);
 		if (/^\s*package\s+([A-Za-z0-9_.]+)/m.exec(source)?.[1] !== pkg) {
@@ -151,9 +178,8 @@ export function check({ tree, base, communityPr = false, opaPath = 'opa' }) {
 		if (Buffer.byteLength(source) > 64 * 1024) problems.push(problem('size', p.rel));
 		if (!/^[\t\n\r\P{C}]*$/u.test(source)) problems.push(problem('control', p.rel));
 
-		const old = basePolicies.get(p.rel);
 		if (base) {
-			const oldMeta = old && existsSync(join(old.dir, 'policy.yaml')) ? parseYaml(readText(join(old.dir, 'policy.yaml'))) : null;
+			const oldMeta = old && existsSync(join(old.dir, 'policy.json')) ? readJson(join(old.dir, 'policy.json')) : null;
 			const oldSource = old && existsSync(join(old.dir, 'policy.rego')) ? readText(join(old.dir, 'policy.rego')) : null;
 			const want = oldMeta === null ? 1 : oldSource === source ? oldMeta.version : oldMeta.version + 1;
 			if (meta.version !== want) problems.push(problem('version', p.rel, String(want)));
