@@ -3134,6 +3134,28 @@
       "decl": {
         "args": [
           {
+            "description": "the string to escape",
+            "name": "token",
+            "type": "string"
+          }
+        ],
+        "result": {
+          "description": "`token` with `~` and `/` escaped",
+          "name": "output",
+          "type": "string"
+        },
+        "type": "function"
+      },
+      "description": "Escapes a string so it can be used as one reference token of a JSON Pointer, as defined in RFC6901. The characters `~` and `/` are replaced with `~0` and `~1`. For example: `json.pointer_escape(\"a/b~c\")` results in `\"a~1b~0c\"`.",
+      "name": "json.pointer_escape"
+    },
+    {
+      "categories": [
+        "object"
+      ],
+      "decl": {
+        "args": [
+          {
             "description": "object to remove paths from",
             "dynamic": {
               "key": {
