@@ -1,25 +1,38 @@
 # Contribute a policy
 
-You can send a new policy, or a new version of a community policy, in two ways. Both ways give the same result: a proposed change that adds or changes one directory below `community/`. A maintainer runs the check and reviews the change.
+You can send a new policy, or a new version of a community policy. You open a pull request from your own fork, with your own GitHub account. The pull request adds or changes one directory below `community/`. A maintainer runs the check and reviews the change.
 
-## Send a policy from the Arbiter Core portal
+## Send a policy
 
-1. Write the policy as a custom policy in the portal, and test it there.
-2. On the policy, select **Submit to the library**.
-3. Give a title, a description and the name to show as the author.
-4. Give at least two examples: one tool call that the policy must match, and one tool call that it must not match.
-5. Send it.
+You need a GitHub account, Git and the tools in "Check a policy on your computer" in [README.md](README.md). In the commands below, replace `<your-account>` with your GitHub user name and `<id>` with the name of your policy.
 
-Arbiter Core checks the policy before it sends it. If a rule below fails, the portal tells you what to change.
+1. Fork this repository: select **Fork** at the top of its page on GitHub. The fork is a copy of the library under your own account.
+2. Copy your fork to your computer and make a branch:
 
-**My submissions** shows the state: **In review**, **Changes requested**, **Accepted** or **Not accepted**. For **Changes requested**, the note tells you what to change.
+   ```sh
+   git clone https://github.com/<your-account>/arbiter-policies.git
+   cd arbiter-policies
+   git switch -c add-<id>
+   ```
 
-## Send a policy directly
+3. Add the files. A new policy is the directory `community/<id>/` with `policy.rego`, `policy_test.rego`, `policy.json` and `history.json`. Start from a copy of an example:
 
-1. Fork this repository.
-2. Add the directory `community/<id>/` with `policy.rego`, `policy_test.rego`, `policy.json` and `history.json`. Copy `community/ask-before-terraform-destroy` as a start.
-3. Run the check (see "Check a policy on your computer" in [README.md](README.md)).
-4. Open a pull request that changes only that directory.
+   ```sh
+   cp -r community/ask-before-terraform-destroy community/<id>
+   ```
+
+   Change all four files to describe your policy. Replace the package name in both `.rego` files. In `history.json`, keep one entry, for version 1, with the SHA-256 of your `policy.rego`. The rules are below. For a new version of a community policy, change its directory and do not copy the example.
+4. Run the check (see "Check a policy on your computer" in [README.md](README.md)).
+5. Commit and send the branch to your fork:
+
+   ```sh
+   git add community/<id>
+   git commit -m "Add the <id> policy"
+   git push -u origin add-<id>
+   ```
+
+   GitHub links the commit to you only if the email address that Git uses is an address of your GitHub account. To see it, run `git config user.email`.
+6. Open the pull request. Go to [the compare page of this repository](https://github.com/LangGuard-AI/arbiter-policies/compare) and select **compare across forks**. Set the base repository to `LangGuard-AI/arbiter-policies` and the base branch to `main`. Set the head repository to your fork and the compare branch to `add-<id>`. Then select **Create pull request**, give a title and a short description, and select **Create pull request** again. The pull request changes only your directory below `community/`.
 
 ## Rules for a community policy
 

@@ -35,7 +35,7 @@ Run the copy of `tools/check.mjs` from `main`, not the copy in the proposed chan
 	git worktree remove ../review-<n>
 	```
 
-The Arbiter Core service checks a policy before it sends it from the portal, and checks each policy again when it reads `main`. These checks do not replace your check before approval.
+The Arbiter Core service checks each policy again when it reads `main`. That check does not replace your check before approval.
 
 ## Review a community policy
 
@@ -48,11 +48,7 @@ The check must pass before you review. Then read the Rego and the examples:
 
 ## Write a review that the contributor can read
 
-The Arbiter Core portal shows the text of a "changes requested" review to the contributor as a note. The contributor may not know how the library is stored. Obey these rules in the review text:
-
-- Write what to change in the policy, the examples or the description.
-- Do not use the words GitHub, repository, pull request, branch or commit.
-- Do not write an account name, an email address or a link to a user profile.
+The contributor reads your review on the pull request. Write what to change in the policy, the examples or the description.
 
 To accept a policy, approve and merge the change. To refuse it, close the change with a short comment that says why.
 
