@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { check } from './check.mjs';
+import { runOpa } from './lib.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const opaPath = process.env.OPA ?? 'opa';
@@ -66,6 +67,20 @@ function tree(files = {}) {
 const codes = (opts) => [...new Set(check({ opaPath, ...opts }).map((p) => p.code))].sort();
 const refused = (code, files, opts = {}) => assert.deepEqual(codes({ tree: tree(files), ...opts }), [code]);
 const accepted = (files, opts = {}) => assert.deepEqual(codes({ tree: tree(files), ...opts }), []);
+
+test('library.json pins an OPA version that has the fix for GHSA-3286-9922-cjp3 (1.23.2 or later)', () => {
+	assert.ok(pin.localeCompare('1.23.2', 'en', { numeric: true }) >= 0, 'library.json pins OPA ' + pin);
+});
+
+test('capabilities.json is the capabilities of the pinned OPA without the three builtins and with no allowed host', () => {
+	const removed = ['http.send', 'net.lookup_ip_addr', 'opa.runtime'];
+	const current = runOpa(opaPath, ['capabilities', '--current']);
+	assert.ok(current.ok, current.out);
+	const want = JSON.parse(current.stdout);
+	want.builtins = want.builtins.filter((builtin) => !removed.includes(builtin.name));
+	want.allow_net = [];
+	assert.deepEqual(JSON.parse(readFileSync(join(root, 'capabilities.json'), 'utf8')), want);
+});
 
 test('a valid tree passes every rule', () => accepted({}));
 
