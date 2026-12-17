@@ -1,20 +1,8 @@
 # Contribute a policy
 
-You can send a new policy, or a new version of a community policy, in two ways. Both ways give the same result: a proposed change that adds or changes one directory below `community/`. A maintainer runs the check and reviews the change.
+You can send a new policy, or a new version of a community policy. You open a pull request from your own fork, with your own GitHub account. The pull request adds or changes one directory below `community/`. A maintainer runs the check and reviews the change.
 
-## Send a policy from the Arbiter Core portal
-
-1. Write the policy as a custom policy in the portal, and test it there.
-2. On the policy, select **Submit to the library**.
-3. Give a title, a description and the name to show as the author.
-4. Give at least two examples: one tool call that the policy must match, and one tool call that it must not match.
-5. Send it.
-
-Arbiter Core checks the policy before it sends it. If a rule below fails, the portal tells you what to change.
-
-**My submissions** shows the state: **In review**, **Changes requested**, **Accepted** or **Not accepted**. For **Changes requested**, the note tells you what to change.
-
-## Send a policy directly
+## Send a policy
 
 1. Fork this repository.
 2. Add the directory `community/<id>/` with `policy.rego`, `policy_test.rego`, `policy.json` and `history.json`. Copy `community/ask-before-terraform-destroy` as a start.
