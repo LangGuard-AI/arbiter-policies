@@ -701,3 +701,179 @@ test_windows_names_near_gcloud_and_firefox_allow if {
 		count(deny) == 0 with input as win_shell([starter.cmd("cat", [glob(path)])])
 	}
 }
+
+ph(v) := starter.expanded(v, "placeholder")
+
+# `ls ~/.ssh | xargs -I{} cat {}`: the names are put in a word, not added after the last one.
+filled(name, args) := object.union(starter.cmd(name, args), {"wrappers": ["xargs"]})
+
+put_by(lister, reader) := object.union(starter.piped_input([lister, reader]), {"os": "windows", "workspace": {"root": `C:\w`}})
+
+test_windows_names_put_in_a_word_are_opened if {
+	lister := starter.cmd("ls", [glob(`~/.ssh/*`)])
+	every reader in [
+		filled("cat", [ph("{}")]),
+		filled("cp", [ph("{}"), "/tmp/x"]),
+		filled("bash", ["-c", `cat "$1"`, "_", ph("{}")]),
+	] {
+		deny == {secret} with input as put_by(lister, reader)
+		count(deny) == 0 with input as object.union(put_by(lister, reader), {"os": "darwin"})
+		count(deny) == 0 with input as put_by(starter.cmd("ls", ["src"]), reader)
+	}
+	every reader in [
+		filled("ls", ["-l", ph("{}")]),
+		filled("stat", [ph("{}")]),
+		filled("echo", [ph("{}")]),
+		filled("cat", ["notes.txt"]),
+	] {
+		count(deny) == 0 with input as put_by(lister, reader)
+	}
+}
+
+test_windows_names_that_a_stage_prints_are_opened if {
+	reader := filled("cat", [ph("{}")])
+	every printer in [
+		starter.cmd("echo", [".env"]),
+		starter.cmd("echo", [`~/.ssh/id_rsa`]),
+		starter.cmd("echo", [glob(`~/.ssh/*`)]),
+		starter.cmd("printf", [`%s\n`, glob(`~/.aws/*`)]),
+		starter.cmd("dir", [`~/.ssh`]),
+		starter.cmd("fd", [".", `~/.ssh`]),
+		starter.cmd("fdfind", [".", `~/.aws`]),
+		starter.cmd("vdir", [`~/.ssh`]),
+	] {
+		deny == {secret} with input as put_by(printer, reader)
+		count(deny) == 0 with input as object.union(put_by(printer, reader), {"os": "linux", "shell": {"commands": [printer, filled("cat", [ph("x")])], "pipelines": []}})
+	}
+	count(deny) == 0 with input as put_by(starter.cmd("echo", ["hello"]), reader)
+	count(deny) == 0 with input as put_by(starter.cmd("printf", [glob("src/*")]), reader)
+}
+
+test_windows_a_name_put_into_a_store_folder_is_read if {
+	every path in [`~/.ssh/{}`, `~/.aws/{}`, `C:/Users/dev/.kube/{}`] {
+		deny == {secret} with input as win_shell([filled("cat", [ph(path)])])
+		count(deny) == 0 with input as object.union(win_shell([filled("cat", [ph(path)])]), {"os": "darwin"})
+	}
+	every path in [`src/{}`, `~/{}`, `~/.ssh/{}.pub`, "{}"] {
+		count(deny) == 0 with input as win_shell([filled("cat", [ph(path)])])
+	}
+	count(deny) == 0 with input as win_shell([filled("ls", [ph(`~/.ssh/{}`)])])
+	deny == {secret} with input as put_by(starter.cmd("echo", [".ssh"]), filled("cat", [ph(`~/{}/id_rsa`)]))
+}
+
+here(c, text) := object.union(c, {"redirections": [{"op": "<<<", "target": {"value": text, "expands": ["home"]}}]})
+
+test_windows_a_name_in_a_here_string_is_read if {
+	every reader in [filled("cat", [ph("{}")]), starter.from_stdin(starter.cmd("cat", []))] {
+		deny == {secret} with input as win_shell([here(reader, `~/.ssh/id_rsa`)])
+		count(deny) == 0 with input as win_shell([here(reader, "notes")])
+		count(deny) == 0 with input as object.union(win_shell([here(reader, `~/.ssh/id_rsa`)]), {"os": "darwin"})
+	}
+	count(deny) == 0 with input as win_shell([here(starter.cmd("grep", ["x"]), `~/.ssh/id_rsa`)])
+}
+
+test_windows_names_with_a_dot_or_a_space_at_the_end if {
+	every path in [
+		`C:/Users/dev/AppData/Roaming/gcloud/credentials.db.`,
+		`C:/Users/dev/AppData/Roaming/gcloud/application_default_credentials.json.`,
+		`C:/Users/dev/AppData/Roaming/gcloud./access_tokens.db `,
+		`C:/Users/dev/AppData/Roaming/Mozilla/Firefox/Profiles/x.default/logins.json.`,
+		`C:/Users/dev/AppData/Roaming/Mozilla/Firefox/Profiles/x.default/key4.db. .`,
+		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/Default/Login Data.`,
+		`C:/Users/dev/ntuser.dat.`,
+		`C:/Windows/System32/config/SAM.`,
+		`C:/Users/dev/.ssh./id_rsa.`,
+		`C:/Users/dev/.aws /credentials`,
+		`C:/w/.env.`,
+		`C:/w/.env::$DATA`,
+		`C:/w/.netrc .`,
+	] {
+		deny == {secret} with input as win_shell([starter.cmd("cat", [path])])
+		deny == {secret} with input as object.union(starter.file_input("Read", path), {"os": "windows"})
+	}
+	every path in [
+		`C:/w/.env.example.`,
+		`C:/w/src./main.ts`,
+		`C:/w/../notes.txt`,
+		`C:/Users/dev/.ssh/id_rsa.pub.`,
+	] {
+		count(deny) == 0 with input as win_shell([starter.cmd("cat", [path])])
+	}
+}
+
+test_windows_question_marks_that_list_a_dot_file if {
+	every path in [`C:/w/????`, `C:/w/?????`, `C:/w/????????`, `C:/w/????????.???`, `C:/w/.env???`, `C:/w/.e??????`, `~/.ssh/??????????`] {
+		deny == {secret} with input as win_shell([starter.cmd("cat", [glob(path)])])
+		count(deny) == 0 with input as object.union(win_shell([starter.cmd("cat", [glob(path)])]), {"os": "darwin"})
+	}
+	every path in [`C:/w/???`, `C:/w/????.ts`, `C:/w/v??.txt`, `C:/w/src?????`, `~/.ssh/??`] {
+		count(deny) == 0 with input as win_shell([starter.cmd("cat", [glob(path)])])
+	}
+}
+
+test_windows_a_search_from_above_a_home_folder if {
+	every folder in [
+		`~/..`,
+		`~\..`,
+		`~/../..`,
+		`~/x/../..`,
+		`~/../other`,
+		`$env:USERPROFILE\..`,
+		`C:\Users\dev\..`,
+		`$env:APPDATA\..\..`,
+		`C:/Users`,
+		`/c/users`,
+		`/mnt/c/Users`,
+		`/cygdrive/c/Users`,
+		`\Users`,
+		`$env:SystemDrive\Users`,
+		`%SystemDrive%\Users`,
+		`\\host\c$\Users`,
+		`\\host\share\Users`,
+		`C:/Users/bob`,
+		`~/../bob`,
+	] {
+		deny == {secret} with input as fed_by(found(folder, "id_rsa"))
+	}
+	every folder in [
+		`src\users`,
+		`src/users/alice`,
+		`C:/w/app/users`,
+		`users`,
+		`./users`,
+		`users/alice`,
+		`~/project/..//other`,
+		`~/../other/src`,
+		`~/project`,
+		`$env:APPDATA\..\Local\Temp`,
+	] {
+		count(deny) == 0 with input as fed_by(win_cmd("find", [folder, "-name", "id_rsa"], `C:/Users/dev/proj`))
+	}
+	deny == {secret} with input as fed_by(win_cmd("find", ["users", "-name", "id_rsa"], `C:/`))
+}
+
+test_windows_name_rules_need_a_reader_of_names if {
+	print_key := starter.cmd("echo", [`~/.ssh/id_rsa`])
+	count(deny) == 0 with input as put_by(print_key, starter.cmd("cat", []))
+	count(deny) == 0 with input as put_by(print_key, filled("echo", [ph("{}")]))
+	count(deny) == 0 with input as put_by(starter.cmd("chmod", ["600", glob(`~/.ssh/*`)]), filled("cat", [ph("{}")]))
+	count(deny) == 0 with input as win_shell([here(filled("echo", [ph("{}")]), `~/.ssh/id_rsa`)])
+	count(deny) == 0 with input as win_shell([filled("cat", [`~/.ssh/{}`])])
+	count(deny) == 0 with input as object.union(put_by(print_key, filled("cat", [ph("{}")])), {"os": "darwin"})
+	count(deny) == 0 with input as put_by(starter.cmd("echo", [".aws"]), filled("cat", [ph("x"), "~/{}/credentials"]))
+}
+
+test_windows_shares_and_mounts_above_a_home_folder if {
+	every folder in [`\\host\share\Users\`, `\\host\c$\Users\alice`, `$env:LOCALAPPDATA`, `C:/Users/dev/AppData`] {
+		deny == {secret} with input as fed_by(found(folder, "id_rsa"))
+	}
+	every folder in [`/mnt/c/src/users`, `/data/x/users`, `Users`, `.\Users`] {
+		count(deny) == 0 with input as fed_by(win_cmd("find", [folder, "-name", "id_rsa"], `C:/Users/dev/proj`))
+	}
+}
+
+test_question_mark_is_one_character_off_windows if {
+	every path in ["/w/.env?", "/w/????????"] {
+		count(deny) == 0 with input as object.union(starter.bash_input([starter.cmd("cat", [glob(path)])]), {"os": "linux"})
+	}
+}

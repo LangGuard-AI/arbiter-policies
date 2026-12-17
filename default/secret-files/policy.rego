@@ -155,9 +155,15 @@ secret_path(p) if {
 
 # A secret name is matched in lower case and with `\` as a separator on every
 # system. A match on a file that is not the secret costs one refused read.
-name_parts(p) := starter.path_parts(lower(replace(p, `\`, "/")))
+name_parts(p) := starter.path_parts(plain(p))
 
-basename(p) := lower(regex.replace(p, `^.*[/\\]`, ""))
+basename(p) := regex.replace(plain(p), `^.*/`, "")
+
+slashes(p) := lower(replace(p, `\`, "/"))
+
+plain(p) := slashes(p) if not starter.windows
+
+plain(p) := windows_path(p) if starter.windows
 
 # Windows. The stores of Windows and of its browsers. These clauses add to
 # `secret_path`, so each rule above reads them too.
@@ -165,7 +171,9 @@ basename(p) := lower(regex.replace(p, `^.*[/\\]`, ""))
 # `AppData`, or a variable that names a folder of it.
 windows_app_data := `(appdata/(roaming|local)|%(local)?appdata%|\$\{?(env:)?(local)?appdata\}?)`
 
-windows_path(p) := lower(replace(p, `\`, "/"))
+# Windows opens the same file for a name with dots or spaces at its end, and for
+# the name of its main stream. A part that is `.` or `..` stays.
+windows_path(p) := regex.replace(trim_suffix(slashes(p), "::$data"), `([^/. ])[. ]+(/|$)`, "$1$2")
 
 # The credential stores and the keys that protect them.
 secret_path(p) if {
@@ -203,13 +211,6 @@ secret_path(p) if {
 	regex.match(concat("", [`(^|[/=@:])(appdata|`, windows_app_data, `)/(.*/)?(logins(-backup)?\.json|key4\.db)$`]), windows_path(p))
 }
 
-# Windows opens the same file for a name with a dot or a space at its end, and
-# for the name of its main stream.
-secret_path(p) if {
-	starter.windows
-	regex.match(`(^|/)(\.env(\.[^/:]*)?|\.netrc|\.npmrc|\.git-credentials|\.aws/credentials|\.kube/config|\.docker/config\.json)([. ]+|::\$data)$`, windows_path(p))
-}
-
 windows_secret_hint := `(?i)microsoft.(credentials|protect)|login data|cookies|logins(-backup)?\.json|key4\.db|ntuser\.dat|system32.config.`
 
 # The words of a command that have one of the texts above.
@@ -235,20 +236,62 @@ deny contains hit if {
 	opens_secret(k, c, w)
 }
 
-# `gci $HOME\.ssh | gc` and `ls ~/.aws | xargs cat` open the files that a
-# stage before the reader lists.
+# A command gets names that its text does not have: `xargs` adds them after the
+# last word, and `xargs -I{}` puts each one in the place of `{}`.
+takes_names(c) if c.appended
+
+takes_names(c) if {
+	some w in c.args
+	"placeholder" in w.expands
+}
+
+# `gci $HOME\.ssh | gc`, `ls ~/.aws | xargs cat` and `ls ~/.aws | xargs -I{} cat {}`
+# open the files that a stage before the reader lists.
 deny contains hit if {
 	starter.windows
 	some p in starter.shell_pipelines
 	some b, stage in p
 	some fed in starter.stage_commands(stage)
-	fed.appended
+	takes_names(fed)
 	not fed.name in opens_nothing
 	some earlier in array.slice(p, 0, b)
 	some k, c in starter.shell_commands
 	k >= earlier.from
 	k < earlier.to
 	lists_secret(k, c)
+}
+
+# `echo .env | xargs -I{} cat {}` opens the file that a stage before the reader prints.
+deny contains hit if {
+	starter.windows
+	some p in starter.shell_pipelines
+	some b, stage in p
+	some fed in starter.stage_commands(stage)
+	takes_names(fed)
+	not fed.name in opens_nothing
+	some earlier in array.slice(p, 0, b)
+	some c in starter.stage_commands(earlier)
+	some a in c.args
+	some printed in put_in(fed, a.value)
+	secret_path(printed)
+}
+
+# The word itself, and each word of the reader with the word in the place of `{}`.
+put_in(c, value) := {value} | {replace(w.value, "{}", value) |
+	some w in c.args
+	"placeholder" in w.expands
+	contains(w.value, "{}")
+}
+
+# `xargs cat <<< ~/.ssh/id_rsa` reads the file that the text names.
+deny contains hit if {
+	starter.windows
+	some c in starter.shell_commands
+	takes_names(c)
+	not c.name in opens_nothing
+	some r in c.redirections
+	r.op == "<<<"
+	secret_path(r.target.value)
 }
 
 # `find ~/.ssh -type f -exec cat {} +` opens the files that `find` gives it.
@@ -262,6 +305,13 @@ deny contains hit if {
 
 lists_secret(k, c) if {
 	some w in listed_words(c)
+	opens_secret(k, c, w)
+}
+
+# `echo ~/.ssh/*` prints the names that the shell lists for it.
+lists_secret(k, c) if {
+	c.name in {"echo", "printf"}
+	some w in c.args
 	opens_secret(k, c, w)
 }
 
@@ -291,7 +341,11 @@ names_a_store_file(name) if {
 
 searched_files := ((ssh_keys | gcloud_files) | (browser_files | firefox_files)) | {"credentials", "config", "config.json"}
 
-from_home(_, _, folder) if holds_homes(folder)
+# A relative `users` can be a folder of the project, so it is read in its folder below.
+from_home(_, _, folder) if {
+	holds_homes(folder)
+	not regex.match(`(?i)^(\.[\\/])?users([\\/]|$)`, folder)
+}
 
 from_home(k, c, folder) if {
 	not regex.match(`^([\\/~$%]|[A-Za-z]:)`, folder)
@@ -309,7 +363,50 @@ holds_homes(folder) if {
 
 home_folder(parts, at) if home_part(parts, at)
 
-home_folder(parts, at) if parts[at] in {"users", "appdata", "%appdata%", "%localappdata%", "$appdata", "$env:appdata", "$env:localappdata"}
+# `~\..` is above the home folder: after a home folder, `..` goes up at least as
+# many parts as the path goes down.
+holds_homes(folder) if {
+	parts := name_parts(folder)
+	some k, _ in parts
+	home_mark(parts, k)
+	below := array.slice(parts, k + 1, count(parts))
+	up := count([1 | some x in below; x == ".."])
+	up > 0
+	count(below) - up <= up
+}
+
+# A share of another machine that has the home folders.
+holds_homes(folder) if regex.match(`(?i)^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]users[\\/]?$`, folder)
+
+home_mark(parts, at) if home_part(parts, at)
+
+home_mark(parts, at) if parts[at] in app_data_names
+
+app_data_names := {"appdata", "%appdata%", "%localappdata%", "$appdata", "$env:appdata", "$env:localappdata"}
+
+home_folder(parts, at) if parts[at] in app_data_names
+
+home_folder(parts, at) if users_folder(parts, at)
+
+# The folder `Users` of a drive. A folder of a project can have the same name.
+users_folder(parts, at) if {
+	parts[at] == "users"
+	drive_above(parts, at)
+}
+
+drive_above(_, at) if at == 0
+
+drive_above(parts, at) if {
+	at == 1
+	regex.match(`^([a-z]:?|%systemdrive%|\$\{?(env:)?systemdrive\}?)$`, parts[0])
+}
+
+drive_above(parts, at) if {
+	at == 2
+	parts[0] in {"mnt", "cygdrive"}
+}
+
+drive_above(parts, at) if regex.match(`^[a-z]\$$`, parts[at - 1])
 
 home_folder(parts, at) if {
 	parts[at] in {"roaming", "local"}
@@ -323,17 +420,28 @@ opened_words(c) := array.concat(operand_words(c), [r.target | some r in c.redire
 
 operand_words(c) := [] if c.name in opens_nothing
 
-operand_words(c) := [w |
-	some k, w in array.slice(c.args, 0, min([message_start(c), read_end(c)]))
-	not k in names(c)
-	not startswith(w.value, "--exclude")
-] if {
+operand_words(c) := array.concat(words, put_words(words)) if {
 	not c.name in opens_nothing
+	words := [w |
+		some k, w in array.slice(c.args, 0, min([message_start(c), read_end(c)]))
+		not k in names(c)
+		not startswith(w.value, "--exclude")
+	]
 }
+
+# A `{}` in a path can be each file of the folder: `~/.ssh/{}`.
+put_words(words) := [{"value": replace(w.value, "{}", "*"), "expands": ["glob"]} |
+	some w in words
+	"placeholder" in w.expands
+	contains(w.value, "{}")
+]
+
+# The programs whose operands are the folders that they list.
+folder_listers := {"ls", "dir", "vdir", "fd", "fdfind"}
 
 # The folders and the name tests of `ls` and `find`, as the wildcards that select
 # the same files.
-listed_words(c) := array.concat(in_folders(c), as_written(c)) if c.name in {"ls", "find", "gfind"}
+listed_words(c) := array.concat(in_folders(c), as_written(c)) if c.name in folder_listers | {"find", "gfind"}
 
 in_folders(c) := [{"value": concat("/", [trim_right(folder, `/\`), name]), "expands": ["glob"]} |
 	some folder in listed_folders(c)
@@ -350,10 +458,10 @@ listed_folders(c) := folders_or_here([w.value |
 	not startswith(w.value, "-")
 	count([o | some j, o in c.args; j <= k; startswith(o.value, "-")]) == 0
 ]) if {
-	c.name != "ls"
+	not c.name in folder_listers
 }
 
-listed_folders(c) := folders_or_here([w.value | some w in c.args; not startswith(w.value, "-")]) if c.name == "ls"
+listed_folders(c) := folders_or_here([w.value | some w in c.args; not startswith(w.value, "-")]) if c.name in folder_listers
 
 folders_or_here(found) := found if count(found) > 0
 
@@ -424,6 +532,16 @@ matches(part, name) if {
 	regex.match(wildcard_regex(part), name)
 }
 
+# On Windows a `?` can also stand for no character, as in `-Filter ????????`.
+matches(part, name) if {
+	starter.windows
+	contains(part, "?")
+	regex.match(replace(wildcard_regex(replace(part, "?", "<")), "<", ".?"), name)
+}
+
+# Only question marks, as many as `.env` has or more. Such a filter lists `.env`.
+secret_selector(parts) if regex.match(`^(\?{4,}|\?*\.\?{3,})$`, parts[count(parts) - 1])
+
 wildcard_regex(part) := concat("", ["^", translated, "$"]) if {
 	escaped := regex.replace(part, `[.+^$(){}|]`, `\$0`)
 	translated := replace(replace(replace(replace(escaped, "*", ".*"), "?", "."), `[!`, "[^"), `[\^`, "[^")
@@ -447,7 +565,10 @@ folder_part(parts, at, _) if {
 
 home_part(parts, at) if parts[at] in {"~", "%userprofile%", "$userprofile", "$env:userprofile", "${env:userprofile}"}
 
-home_part(parts, at) if parts[at - 1] == "users"
+home_part(parts, at) if {
+	users_folder(parts, at - 1)
+	parts[at]
+}
 
 app_data_above(parts, at) if {
 	some k, part in parts
