@@ -459,6 +459,14 @@ test_windows_drive_relative_paths_ask_in_each_folder if {
 	}
 }
 
+# The project is below the home folder, so a folder below `~` has a known place. `C:x` does not.
+test_windows_drive_relative_paths_ask_below_the_home_folder if {
+	i := on_windows([starter.cmd_in("rm", ["-rf", `C:x`], {"kind": "home", "path": "y"})], `C:\Users\dev\p`)
+	count(deny) == 0 with input as i
+	a := ask with input as i
+	a == {{"id": "destructive-shell", "msg": "rm -rf on a path that the engine cannot resolve"}}
+}
+
 # Off Windows `\` is a character of a name, and each of these is a file in the folder.
 test_backslashes_are_names_elsewhere if {
 	every os in ["darwin", "linux"] {

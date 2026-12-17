@@ -488,6 +488,9 @@ test_windows_names_near_a_store_allow if {
 		`C:/Users/dev/AppData/Local/x/*/*`,
 		`C:/Users/dev/AppData/Local/x/*/*/*`,
 		`C:/w/proj/ntuser.da?`,
+		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/Crashpad/*`,
+		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/Crashpad/*/*`,
+		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/*/Cache/*`,
 		`C:/w/*/credentials`,
 	] {
 		count(deny) == 0 with input as win_shell([starter.cmd("cat", [glob(path)])])
