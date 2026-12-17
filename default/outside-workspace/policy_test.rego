@@ -236,3 +236,29 @@ test_a_copy_or_a_move_to_a_dot_file_of_the_home_directory_asks if {
 	at_home := object.union(starter.bash_input([object.union(targeting("cp", ["x", ".zshrc"], [".zshrc"]), {"cwd": {"kind": "absolute", "path": "/Users/alice"}})]), {"workspace": {"root": "/Users/alice"}})
 	dot in ask with input as at_home
 }
+
+test_windows_system_and_temp_writes_ask if {
+	every path in [
+		`C:\Windows\System32\drivers\etc\hosts`,
+		`C:\PROGRAM FILES (X86)\a.dll`,
+		`C:\ProgramData\Cursor\hooks.json`,
+		`C:\Users\dev\AppData\Local\Temp\x`,
+		`D:\x`,
+	] {
+		ask == {outside} with input as {
+			"tool": {"name": "Write", "input": {"file_path": path}},
+			"workspace": {"root": `C:\Users\dev\w`},
+			"os": "windows",
+		}
+	}
+}
+
+test_windows_project_paths_ignore_case_and_separators if {
+	every path in [`c:/users/DEV/W/src/a.ts`, `C:\USERS\dev\w\a.ts`, `src\a.ts`] {
+		count(ask) == 0 with input as {
+			"tool": {"name": "Write", "input": {"file_path": path}},
+			"workspace": {"root": `C:\Users\dev\w`},
+			"os": "windows",
+		}
+	}
+}

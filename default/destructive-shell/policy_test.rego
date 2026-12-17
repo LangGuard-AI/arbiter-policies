@@ -337,3 +337,67 @@ test_a_cluster_or_cloud_command_that_deletes_asks_and_its_harmless_form_does_not
 	remote := object.union(starter.cmd("terraform", ["destroy"]), {"remote": true})
 	ask == {{"id": "destructive-shell", "msg": "terraform destroy deletes the resources of the state (in a command for another machine or a container)"}} with input as starter.bash_input([remote])
 }
+
+# Windows
+
+on_windows(commands, root) := object.union(starter.bash_input(commands), {"os": "windows", "workspace": {"root": root}})
+
+win_rm(path, root) := on_windows([starter.cmd("rm", ["-rf", path])], root)
+
+test_windows_system_folders_are_system_paths if {
+	every path in [
+		`C:\Windows`,
+		`c:\WINDOWS`,
+		`C:/Program Files`,
+		`C:\Program Files (x86)`,
+		`C:\ProgramData`,
+		`D:\Windows`,
+		`C:\`,
+		`D:\`,
+		`D:`,
+		"/c",
+	] {
+		d := deny with input as win_rm(path, `C:\w`)
+		d == {{"id": "destructive-shell", "msg": "rm -rf on a system path"}}
+	}
+}
+
+# A system folder is not a project, so its content is not inside the workspace.
+test_windows_system_folder_is_not_a_project if {
+	every root in [`C:\Program Files (x86)`, `C:\ProgramData`, `D:\`, `D:\Program Files`] {
+		a := ask with input as win_rm(concat("", [trim_suffix(root, `\`), `\a`]), root)
+		a == {{"id": "destructive-shell", "msg": "rm -rf in a home or system directory that is not a project"}}
+	}
+}
+
+test_windows_temp_asks_as_temp if {
+	every path in [
+		`C:\Users\dev\AppData\Local\Temp\build`,
+		`c:/users/DEV/appdata/local/temp/build`,
+		`C:\Users\dev\AppData\Local\Temp\*`,
+	] {
+		i := win_rm(path, `C:\w`)
+		count(deny) == 0 with input as i
+		a := ask with input as i
+		a == {{"id": "destructive-shell", "msg": "rm -rf on a temporary directory"}}
+	}
+}
+
+# The temp folder itself and a climb out of it are not temporary paths.
+test_windows_temp_folder_itself_blocks if {
+	every path in [
+		`C:\Users\dev\AppData\Local\Temp`,
+		`C:\Users\dev\AppData\Local\Temp\..`,
+		`C:\Users\dev\AppData\Local\Temp\x\..\..\y`,
+		`C:\Users\dev\AppData\Local\Other`,
+	] {
+		count(deny) == 1 with input as win_rm(path, `C:\w`)
+	}
+}
+
+test_temp_folders_of_windows_are_not_temp_elsewhere if {
+	every os in ["darwin", "linux"] {
+		i := object.union(starter.bash_input([starter.cmd("rm", ["-rf", "/c:/users/dev/appdata/local/temp/x"])]), {"os": os})
+		count(deny) == 1 with input as i
+	}
+}

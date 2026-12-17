@@ -179,10 +179,24 @@ system_dirs := {
 	"/c:/users",
 }
 
+# Windows. The system folders of each drive, and each drive root. `/c` is the
+# root of a drive as Git Bash writes it.
+windows_system(path) if {
+	windows
+	regex.match(`^/[a-z](:(/(windows|program files|program files \(x86\)|programdata|users))?)?$`, path)
+}
+
+# Windows. A path below `%TEMP%` of a user.
+windows_temp(path) if {
+	windows
+	regex.match(`^/[a-z]:/users/[^/]+/appdata/local/temp/.`, path)
+}
+
 home_dir(path) if regex.match(`(?i)^(/(home|users)/[^/]+|/root|/[a-z]:/users/[^/]+)$`, path)
 
 project_root := workspace_root if {
 	not lower(workspace_root) in system_dirs
+	not windows_system(lower(workspace_root))
 	not home_dir(workspace_root)
 }
 
@@ -268,6 +282,8 @@ class_at(t, base, at) := "home" if {
 	at.kind == "relative"
 } else := "system" if {
 	lower(at.path) in system_dirs
+} else := "system" if {
+	windows_system(lower(at.path))
 } else := "home" if {
 	home_dir(at.path)
 } else := "root" if {
@@ -280,6 +296,8 @@ class_at(t, base, at) := "home" if {
 	inside_workspace(at.path)
 } else := "temp" if {
 	regex.match(`^/(private/)?(tmp|var/tmp|var/folders)/.`, at.path)
+} else := "temp" if {
+	windows_temp(at.path)
 } else := "loose" if {
 	startswith(at.path, root_prefix)
 } else := "outside"

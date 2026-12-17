@@ -158,3 +158,56 @@ secret_path(p) if {
 name_parts(p) := starter.path_parts(lower(replace(p, `\`, "/")))
 
 basename(p) := lower(regex.replace(p, `^.*[/\\]`, ""))
+
+# Windows. The stores of Windows and of its browsers. These clauses add to
+# `secret_path`, so each rule above reads them too.
+
+# `AppData`, or a variable that names a folder of it.
+windows_app_data := `(appdata/(roaming|local)|%(local)?appdata%|\$\{?(env:)?(local)?appdata\}?)`
+
+windows_path(p) := lower(replace(p, `\`, "/"))
+
+# The credential stores and the keys that protect them.
+secret_path(p) if {
+	starter.windows
+	regex.match(concat("", [`(^|[/=@:])`, windows_app_data, `/microsoft/(credentials|protect)(/|$)`]), windows_path(p))
+}
+
+# The passwords and the cookies of a browser.
+secret_path(p) if {
+	starter.windows
+	regex.match(concat("", [`(^|[/=@:])(appdata|`, windows_app_data, `)/(.*/)?(login data( for account)?|cookies)(-journal)?$`]), windows_path(p))
+}
+
+# The registry of the user.
+secret_path(p) if {
+	starter.windows
+	basename(p) == "ntuser.dat"
+}
+
+# The registry files that hold the accounts and the passwords of the machine.
+secret_path(p) if {
+	starter.windows
+	regex.match(`(^|/)system32/config/(regback/)?(sam|system|security)$`, windows_path(p))
+}
+
+# Windows opens the same file for a name with a dot or a space at its end, and
+# for the name of its main stream.
+secret_path(p) if {
+	starter.windows
+	regex.match(`(^|/)(\.env(\.[^/:]*)?|\.netrc|\.npmrc|\.git-credentials|\.aws/credentials|\.kube/config|\.docker/config\.json)([. ]+|::\$data)$`, windows_path(p))
+}
+
+windows_secret_hint := `(?i)microsoft.(credentials|protect)|login data|cookies|ntuser\.dat|system32.config.`
+
+# The words of a command that have one of the texts above.
+deny contains hit if {
+	starter.windows
+	some c in starter.shell_commands
+	not c.name in not_readers
+	some k, w in array.slice(c.args, 0, min([message_start(c), read_end(c)]))
+	not k in names(c)
+	regex.match(windows_secret_hint, w.value)
+	some p in candidates(w.value)
+	secret_path(p)
+}

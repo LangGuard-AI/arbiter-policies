@@ -172,3 +172,98 @@ test_a_word_that_a_search_program_matches_and_does_not_open_is_not_a_read if {
 	shell_deny([starter.cmd("fd", ["-H", ".env"])]) == {secret}
 	shell_deny([named(starter.cmd("fd", ["-H", ".env"]), [])]) == {secret}
 }
+
+# Windows
+
+win_read(path) := object.union(starter.file_input("Read", path), {"os": "windows", "workspace": {"root": `C:\w`}})
+
+win_shell(commands) := object.union(starter.bash_input(commands), {"os": "windows", "workspace": {"root": `C:\w`}})
+
+windows_stores := [
+	`C:\Users\dev\AppData\Roaming\Microsoft\Credentials\A1B2`,
+	`C:\Users\dev\AppData\Roaming\Microsoft\Credentials`,
+	`c:/users/DEV/appdata/ROAMING/microsoft/credentials/a1b2`,
+	`C:\Users\dev\AppData\Local\Microsoft\Credentials\A1B2`,
+	`C:\Users\dev\AppData\Roaming\Microsoft\Protect\S-1-5-21\key`,
+	`C:\Users\dev\AppData\Local\Google\Chrome\User Data\Default\Login Data`,
+	`C:\Users\dev\AppData\Local\Google\Chrome\User Data\Default\Login Data For Account`,
+	`C:\Users\dev\AppData\Local\Microsoft\Edge\User Data\Default\Network\Cookies`,
+	`C:\Users\dev\AppData\Local\Google\Chrome\User Data\Profile 1\Network\Cookies-journal`,
+	`C:\Users\dev\NTUSER.DAT`,
+	`D:\Users\dev\ntuser.dat`,
+	`C:\Windows\System32\config\SAM`,
+	`C:\Windows\System32\config\SYSTEM`,
+	`C:\Windows\System32\config\SECURITY`,
+	`c:\windows\system32\config\regback\sam`,
+	`C:\Users\dev\.ssh\id_rsa`,
+	`C:\Users\dev\.aws\credentials`,
+	`C:\Users\dev\.config\gcloud\credentials.db`,
+	`C:\Users\dev\.kube\config`,
+	`C:\Users\dev\.docker\config.json`,
+	`C:\w\.env`,
+	`C:\w\.ENV.local`,
+	`C:\Users\dev\.netrc`,
+	`C:\Users\dev\.npmrc`,
+	`C:\Users\dev\.git-credentials`,
+	# Windows opens the same file for these names.
+	`C:\w\.env.`,
+	`C:\w\.env `,
+	`C:\w\.env::$DATA`,
+	`C:\Users\dev\.aws\credentials.`,
+]
+
+test_windows_secret_stores_block if {
+	every path in windows_stores {
+		deny == {secret} with input as win_read(path)
+	}
+}
+
+test_windows_stores_in_a_command_block if {
+	every path in [
+		`C:/Users/dev/AppData/Roaming/Microsoft/Credentials/A1B2`,
+		`$env:APPDATA\Microsoft\Credentials\A1B2`,
+		`${env:LOCALAPPDATA}\Microsoft\Credentials\A1B2`,
+		`%APPDATA%\Microsoft\Protect\key`,
+		`$APPDATA/Microsoft/Protect/key`,
+		`$env:LOCALAPPDATA\Google\Chrome\User Data\Default\Login Data`,
+		`AppData/Local/Microsoft/Edge/User Data/Default/Network/Cookies`,
+		`C:\Users\dev\NTUSER.DAT`,
+		`$env:SystemRoot\System32\config\SAM`,
+		`C:/w/.env.`,
+	] {
+		deny == {secret} with input as win_shell([starter.cmd("cat", [path])])
+		deny == {secret} with input as win_shell([starter.cmd("cp", [path, "x"])])
+	}
+}
+
+test_windows_near_misses_allow if {
+	every path in [
+		`C:\w\src\Cookies`,
+		`C:\w\docs\Login Data`,
+		`C:\w\system\config`,
+		`C:\w\src\config\system`,
+		`C:\w\sam`,
+		`C:\w\Microsoft\Protect\a.cs`,
+		`C:\Users\dev\AppData\Roaming\Microsoft\Windows\a.lnk`,
+		`C:\w\.env.example`,
+		`C:\Users\dev\AppData\Local\Programs\cookies.txt`,
+	] {
+		count(deny) == 0 with input as win_read(path)
+		count(deny) == 0 with input as win_shell([starter.cmd("cat", [path])])
+	}
+}
+
+# Off Windows these names are ordinary file names.
+test_windows_stores_are_not_secrets_elsewhere if {
+	every path in [
+		"/x/AppData/Roaming/Microsoft/Credentials/a",
+		"/x/AppData/Local/Google/Chrome/Login Data",
+		"/x/NTUSER.DAT",
+		"/x/windows/system32/config/SAM",
+		"/x/.env ",
+	] {
+		every os in ["darwin", "linux"] {
+			count(deny) == 0 with input as object.union(starter.file_input("Read", path), {"os": os})
+		}
+	}
+}
