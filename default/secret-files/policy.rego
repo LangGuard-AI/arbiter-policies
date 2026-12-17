@@ -279,7 +279,6 @@ listed_words(c) := [{"value": concat("/", [trim_right(folder, `/\`), name]), "ex
 listed_folders(c) := folders_or_here([w.value |
 	some k, w in c.args
 	not startswith(w.value, "-")
-	c.name != "ls"
 	count([o | some j, o in c.args; j <= k; startswith(o.value, "-")]) == 0
 ]) if {
 	c.name != "ls"
@@ -357,8 +356,6 @@ wildcard_regex(part) := concat("", ["^", translated, "$"]) if {
 }
 
 # `part` is written for `name`: it does not also match a name with no relation to it.
-names_it(part, name) if part == name
-
 names_it(part, name) if {
 	matches(part, name)
 	not matches(part, "qz")

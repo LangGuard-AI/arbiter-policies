@@ -450,6 +450,15 @@ test_windows_drive_relative_paths_ask if {
 	}
 }
 
+test_windows_drive_relative_paths_ask_in_each_folder if {
+	every cwd in [{"kind": "relative", "path": "src"}, {"kind": "home", "path": ""}, {"kind": "home", "path": "x"}] {
+		i := on_windows([starter.cmd_in("rm", ["-rf", `C:x`], cwd)], `C:\w\p`)
+		count(deny) == 0 with input as i
+		a := ask with input as i
+		a == {{"id": "destructive-shell", "msg": "rm -rf on a path that the engine cannot resolve"}}
+	}
+}
+
 # Off Windows `\` is a character of a name, and each of these is a file in the folder.
 test_backslashes_are_names_elsewhere if {
 	every os in ["darwin", "linux"] {

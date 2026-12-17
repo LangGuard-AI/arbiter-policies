@@ -450,3 +450,119 @@ test_windows_files_that_find_gives_to_a_reader if {
 	deny == {secret} with input as win_shell([lister, reader])
 	count(deny) == 0 with input as win_shell([lister, object.union(starter.cmd("rm", ["{}"]), {"finder": 0})])
 }
+
+# Each name of each store, with a wildcard in the folder or the name, so that only the list of
+# the stores knows it.
+test_windows_each_name_of_each_store_blocks if {
+	every path in [
+		`C:/w/.en?`, `C:/w/.en?.local`, `C:/w/.en?.production`, `C:/w/.en?.development`,
+		`C:/w/.en?.staging`, `C:/w/.en?.test`, `C:/w/.netr?`, `C:/w/.npmr?`, `C:/w/.git-credential?`,
+		`~/.ss?/id_rs?`, `~/.ss?/id_ds?`, `~/.ss?/id_ecds?`, `~/.ss?/id_ed2551?`,
+		`~/.ss?/id_ecdsa_s?`, `~/.ss?/id_ed25519_s?`,
+		`~/.aw?/credential?`, `~/.kub?/confi?`, `~/.docke?/config.jso?`,
+		`~/.confi?/gcloud/application_default_credentials.jso?`, `~/.config/gclou?/credentials.d?`,
+		`~/.config/gclou?/access_tokens.d?`,
+		`C:/Windows/System32/confi?/SA?`, `C:/Windows/System32/confi?/SYSTE?`, `C:/Windows/System32/confi?/SECURIT?`,
+		`C:/Windows/System32/config/RegBac?/SA?`,
+		`C:/Users/dev/AppData/Roaming/Microsoft/Prote?t/x`, `C:/Users/dev/AppData/Roaming/Microsoft/Credential?/A1`,
+		concat("/", [chrome, "Login Dat?"]), concat("/", [chrome, "Cookie?"]),
+		concat("/", [chrome, "Login Data For Accoun?"]), concat("/", [chrome, "Login Data-journa?"]),
+		concat("/", [chrome, "Login Data For Account-journa?"]), concat("/", [chrome, "Cookies-journa?"]),
+		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/*/*`,
+		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/Profile 1/*`,
+		`C:/Users/dev/ntuser.da?`,
+	] {
+		deny == {secret} with input as win_shell([starter.cmd("cat", [glob(path)])])
+	}
+}
+
+test_windows_names_near_a_store_allow if {
+	every path in [
+		`C:/w/Microsoft/Credential?/A1`,
+		`C:/w/Microsoft/Credential?/AppData`,
+		`C:/Users/dev/AppData/Roaming/Vendor/Credential?/A1`,
+		`C:/Users/dev/AppData/Roaming/Microsoft/Windows/*`,
+		`C:/w/src/cookie?`,
+		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/Default/Prefer*`,
+		`C:/Users/dev/AppData/Local/x/*`,
+		`C:/Users/dev/AppData/Local/x/*/*`,
+		`C:/Users/dev/AppData/Local/x/*/*/*`,
+		`C:/w/proj/ntuser.da?`,
+		`C:/w/*/credentials`,
+	] {
+		count(deny) == 0 with input as win_shell([starter.cmd("cat", [glob(path)])])
+	}
+}
+
+test_windows_programs_that_show_no_content_allow if {
+	every name in [
+		"echo", "ls", "stat", "rm", "du", "df", "find", "file", "realpath", "readlink", "basename",
+		"dirname", "cd", "pushd",
+	] {
+		count(deny) == 0 with input as win_shell([starter.cmd(name, [glob(`~/.ssh/*`)])])
+	}
+}
+
+test_windows_redirections_and_names if {
+	every op in ["<", "<>"] {
+		deny == {secret} with input as win_shell([starter.redirected(starter.cmd("sort", []), op, glob(`~/.ssh/*`))])
+	}
+	deny == {secret} with input as win_shell([starter.redirected(starter.cmd("find", ["."]), "<", glob(`~/.ssh/*`))])
+	count(deny) == 0 with input as win_shell([object.union(starter.cmd("x", [glob(`~/.ssh/*`)]), {"names": [0]})])
+}
+
+test_windows_each_lister_of_a_pipeline if {
+	every lister in [
+		starter.cmd("gfind", [`~/.ssh`]),
+		starter.cmd("find", [`~`, "-iname", glob("ntuser*")]),
+	] {
+		deny == {secret} with input as fed_by(lister)
+	}
+	count(deny) == 0 with input as fed_by(starter.cmd("find", [".", "-not", "-path", `~/.ssh`]))
+}
+
+piped(commands, pipelines) := object.union(starter.bash_input(commands), {
+	"os": "windows",
+	"workspace": {"root": `C:\w`},
+	"shell": {"commands": commands, "pipelines": pipelines},
+})
+
+test_windows_only_the_files_of_the_same_pipeline if {
+	stores := starter.cmd("ls", [`~/.ssh`])
+	other := starter.cmd("ls", ["src"])
+	reader := starter.from_stdin(starter.cmd("cat", []))
+	count(deny) == 0 with input as piped(
+		[stores, other, reader],
+		[[{"from": 0, "to": 1}], [{"from": 1, "to": 2}, {"from": 2, "to": 3}]],
+	)
+	count(deny) == 0 with input as piped(
+		[other, reader, stores],
+		[[{"from": 0, "to": 1}, {"from": 1, "to": 2}], [{"from": 2, "to": 3}]],
+	)
+
+	# A next stage that does not get the names as its words, or does not open them.
+	count(deny) == 0 with input as piped(
+		[stores, starter.cmd("grep", ["pub"])],
+		[[{"from": 0, "to": 1}, {"from": 1, "to": 2}]],
+	)
+	count(deny) == 0 with input as piped(
+		[stores, starter.from_stdin(starter.cmd("rm", []))],
+		[[{"from": 0, "to": 1}, {"from": 1, "to": 2}]],
+	)
+}
+
+test_darwin_files_that_find_gives_to_a_reader_allow if {
+	lister := starter.cmd("find", [`~/.ssh`, "-type", "f"])
+	reader := object.union(starter.cmd("cat", ["{}"]), {"finder": 0})
+	count(deny) == 0 with input as object.union(win_shell([lister, reader]), {"os": "darwin"})
+}
+
+test_windows_relative_and_unknown_folders if {
+	deny == {secret} with input as win_shell([starter.cmd_in("cat", [glob("*")], {"kind": "relative", "path": ".ssh"})])
+	every change in ["chdir", "pushd"] {
+		deny == {secret} with input as win_shell([
+			starter.cmd(change, [`$env:USERPROFILE\.ssh`]),
+			starter.cmd_in("cat", ["id_rsa"], {"kind": "unknown"}),
+		])
+	}
+}
