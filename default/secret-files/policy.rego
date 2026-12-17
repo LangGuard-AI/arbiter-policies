@@ -191,6 +191,18 @@ secret_path(p) if {
 	regex.match(`(^|/)system32/config/(regback/)?(sam|system|security)$`, windows_path(p))
 }
 
+# The logins that `gcloud` keeps on Windows.
+secret_path(p) if {
+	starter.windows
+	regex.match(concat("", [`(^|[/=@:])`, windows_app_data, `/gcloud/((application_default_credentials\.json|credentials\.db|access_tokens\.db)$|legacy_credentials(/|$))`]), windows_path(p))
+}
+
+# The passwords that Firefox keeps, and the key that opens them.
+secret_path(p) if {
+	starter.windows
+	regex.match(concat("", [`(^|[/=@:])(appdata|`, windows_app_data, `)/(.*/)?(logins(-backup)?\.json|key4\.db)$`]), windows_path(p))
+}
+
 # Windows opens the same file for a name with a dot or a space at its end, and
 # for the name of its main stream.
 secret_path(p) if {
@@ -198,7 +210,7 @@ secret_path(p) if {
 	regex.match(`(^|/)(\.env(\.[^/:]*)?|\.netrc|\.npmrc|\.git-credentials|\.aws/credentials|\.kube/config|\.docker/config\.json)([. ]+|::\$data)$`, windows_path(p))
 }
 
-windows_secret_hint := `(?i)microsoft.(credentials|protect)|login data|cookies|ntuser\.dat|system32.config.`
+windows_secret_hint := `(?i)microsoft.(credentials|protect)|login data|cookies|logins(-backup)?\.json|key4\.db|ntuser\.dat|system32.config.`
 
 # The words of a command that have one of the texts above.
 deny contains hit if {
@@ -236,8 +248,7 @@ deny contains hit if {
 	some k, c in starter.shell_commands
 	k >= earlier.from
 	k < earlier.to
-	some w in listed_words(c)
-	opens_secret(k, c, w)
+	lists_secret(k, c)
 }
 
 # `find ~/.ssh -type f -exec cat {} +` opens the files that `find` gives it.
@@ -246,9 +257,63 @@ deny contains hit if {
 	some c in starter.shell_commands
 	is_number(c.finder)
 	not c.name in opens_nothing
-	lister := starter.shell_commands[c.finder]
-	some w in listed_words(lister)
-	opens_secret(c.finder, lister, w)
+	lists_secret(c.finder, starter.shell_commands[c.finder])
+}
+
+lists_secret(k, c) if {
+	some w in listed_words(c)
+	opens_secret(k, c, w)
+}
+
+# A search of a home folder, or of a folder above one, for the name of a file of a store reads that
+# file, although the command does not name the folder of the store.
+lists_secret(k, c) if {
+	c.name in {"find", "gfind"}
+	not one_level(c)
+	some name in listed_names(c)
+	names_a_store_file(lower(name))
+	some folder in listed_folders(c)
+	from_home(k, c, folder)
+}
+
+one_level(c) if {
+	some i, option in c.args
+	option.value == "-maxdepth"
+	c.args[i + 1].value in {"0", "1"}
+}
+
+# `*.json` also selects some of them, but it is not written for one.
+names_a_store_file(name) if {
+	not regex.match(`^\*+\.[a-z0-9]+$`, name)
+	some file in searched_files
+	names_it(name, file)
+}
+
+searched_files := ((ssh_keys | gcloud_files) | (browser_files | firefox_files)) | {"credentials", "config", "config.json"}
+
+from_home(_, _, folder) if holds_homes(folder)
+
+from_home(k, c, folder) if {
+	not regex.match(`^([\\/~$%]|[A-Za-z]:)`, folder)
+	some base in folders(k, c)
+	holds_homes(starter.normalize_path(replace(concat("/", [base, folder]), `\`, "/")))
+}
+
+# A drive or the root of the file system.
+holds_homes(folder) if regex.match(`^([a-z]:|/[a-z])?/?$`, lower(replace(folder, `\`, "/")))
+
+holds_homes(folder) if {
+	parts := name_parts(folder)
+	home_folder(parts, count(parts) - 1)
+}
+
+home_folder(parts, at) if home_part(parts, at)
+
+home_folder(parts, at) if parts[at] in {"users", "appdata", "%appdata%", "%localappdata%", "$appdata", "$env:appdata", "$env:localappdata"}
+
+home_folder(parts, at) if {
+	parts[at] in {"roaming", "local"}
+	parts[at - 1] == "appdata"
 }
 
 # Programs that look at names and sizes and do not show what a file holds.
@@ -268,12 +333,16 @@ operand_words(c) := [w |
 
 # The folders and the name tests of `ls` and `find`, as the wildcards that select
 # the same files.
-listed_words(c) := [{"value": concat("/", [trim_right(folder, `/\`), name]), "expands": ["glob"]} |
+listed_words(c) := array.concat(in_folders(c), as_written(c)) if c.name in {"ls", "find", "gfind"}
+
+in_folders(c) := [{"value": concat("/", [trim_right(folder, `/\`), name]), "expands": ["glob"]} |
 	some folder in listed_folders(c)
 	some name in listed_names(c)
-] if {
-	c.name in {"ls", "find", "gfind"}
-}
+]
+
+# A start point can itself be the file that is listed, or a wildcard that selects files:
+# `gci ~\.ssh\* | gc`.
+as_written(c) := [{"value": folder, "expands": ["glob"]} | some folder in listed_folders(c)]
 
 # The start folders of `find` are before its first option.
 listed_folders(c) := folders_or_here([w.value |
@@ -310,8 +379,13 @@ opens_secret(k, c, w) if {
 	regex.match(`^[^\\/~$%-]`, w.value)
 	not regex.match(`^[A-Za-z]:`, w.value)
 	some folder in folders(k, c)
-	selects_secret(concat("/", [folder, w.value]), w)
+	selects_secret(concat("/", [folder, w.value]), in_folder(folder, w))
 }
+
+# A wildcard in the folder makes the whole path a wildcard: `cd ~\.ss*; gc id_rsa`.
+in_folder(folder, w) := object.union(w, {"expands": ["glob"]}) if regex.match(`[*?\[]`, folder)
+
+in_folder(folder, w) := w if not regex.match(`[*?\[]`, folder)
 
 folders(_, c) := {c.cwd.path} if c.cwd.kind in {"absolute", "relative"}
 
@@ -416,6 +490,33 @@ secret_selector(parts) if {
 	}
 	some name in files
 	matches(parts[count(parts) - 1], name)
+}
+
+firefox_files := {"logins.json", "logins-backup.json", "key4.db"}
+
+# A wildcard that is written for a file of `gcloud` below `AppData`.
+secret_selector(parts) if {
+	last := count(parts) - 1
+	app_data_above(parts, last - 1)
+	names_it(parts[last - 1], "gcloud")
+	some name in gcloud_files
+	matches(parts[last], name)
+}
+
+# A wildcard below a folder of Firefox that selects its passwords or their key.
+secret_selector(parts) if {
+	last := count(parts) - 1
+	app_data_above(parts, last)
+	firefox_above(parts, last)
+	some name in firefox_files
+	matches(parts[last], name)
+}
+
+firefox_above(parts, at) if {
+	some k, part in parts
+	k < at
+	some name in {"mozilla", "firefox"}
+	names_it(part, name)
 }
 
 secret_selector(parts) if {

@@ -569,3 +569,135 @@ test_windows_relative_and_unknown_folders if {
 		])
 	}
 }
+
+# `gci ~\.ssh\* | gc`: the start point is a wildcard that selects the files.
+test_windows_listed_wildcard_that_a_reader_opens if {
+	every lister in [
+		starter.cmd("ls", [glob(`~/.ssh/*`)]),
+		starter.cmd("ls", [glob(`~/.aws/*`)]),
+		starter.cmd("ls", [glob(`~/.kube/*`)]),
+		starter.cmd("ls", [glob(`~/.ss*/id_rsa`)]),
+		starter.cmd("find", [glob(`~/.ssh/*`), "-maxdepth", "1", "-name", "id_rsa"]),
+		win_cmd("ls", ["id_rsa"], `C:/Users/dev/.ssh`),
+		starter.cmd_in("ls", ["id_rsa"], {"kind": "home", "path": ".ssh"}),
+	] {
+		deny == {secret} with input as fed_by(lister)
+		count(deny) == 0 with input as object.union(fed_by(lister), {"os": "darwin"})
+	}
+	every lister in [
+		starter.cmd("ls", [glob("src/*")]),
+		starter.cmd("ls", [glob("app/[id]")]),
+		starter.cmd("ls", ["id_rsa.pub"]),
+		starter.cmd("ls", [glob(`~/.ssh/*.pub`)]),
+	] {
+		count(deny) == 0 with input as fed_by(lister)
+	}
+}
+
+test_windows_a_name_after_a_cd_to_a_wildcard_folder if {
+	every pair in [
+		[{"kind": "home", "path": ".ss*"}, "id_rsa"],
+		[{"kind": "home", "path": ".s?h"}, "id_rsa"],
+		[{"kind": "home", "path": "[.]ssh"}, "id_rsa"],
+		[{"kind": "home", "path": ".aw*"}, "credentials"],
+	] {
+		cwd := pair[0]
+		path := pair[1]
+		deny == {secret} with input as win_shell([starter.cmd_in("cat", [path], cwd)])
+		count(deny) == 0 with input as object.union(win_shell([starter.cmd_in("cat", [path], cwd)]), {"os": "darwin"})
+	}
+	count(deny) == 0 with input as win_shell([starter.cmd_in("cat", ["readme.md"], {"kind": "home", "path": ".ss*"})])
+	count(deny) == 0 with input as win_shell([starter.cmd_in("cat", ["credentials"], {"kind": "home", "path": "Doc*"})])
+}
+
+found(folder, name) := starter.cmd("find", [folder, "-name", glob(name)])
+
+test_windows_a_search_from_home_for_a_store_file if {
+	every lister in [
+		found("~", "id_rsa"),
+		found("~", "id_*"),
+		found("~", "*_rsa"),
+		found("~", "credentials"),
+		found("~", "config"),
+		found("~", "config.json"),
+		found("~", "Cookies"),
+		found("~", "Login Data"),
+		found("~", "logins.json"),
+		found("~", "key4.db"),
+		found("~", "application_default_credentials.json"),
+		found(`C:/Users/dev`, "id_rsa"),
+		found(`C:/Users`, "id_rsa"),
+		found(`C:/`, "id_rsa"),
+		found("/", "id_rsa"),
+		found("/c", "id_rsa"),
+		found(`$env:USERPROFILE`, "id_rsa"),
+		found(`$env:APPDATA`, "logins.json"),
+		found(`C:/Users/dev/AppData/Roaming`, "key4.db"),
+		win_cmd("find", [".", "-name", "id_rsa"], `C:/Users/dev`),
+		win_cmd("find", ["..", "-name", "id_rsa"], `C:/Users/dev/proj`),
+		starter.cmd_in("find", [".", "-name", "id_rsa"], {"kind": "home", "path": "."}),
+	] {
+		deny == {secret} with input as fed_by(lister)
+		count(deny) == 0 with input as object.union(fed_by(lister), {"os": "darwin"})
+	}
+	every lister in [
+		found("~", "*.json"),
+		found("~", "*"),
+		found("~", "package.json"),
+		found(`~/project`, "config"),
+		found(".", "config.json"),
+		starter.cmd("find", ["~", "-maxdepth", "1", "-name", "id_rsa"]),
+		win_cmd("find", [".", "-name", "id_rsa"], `C:/Users/dev/proj`),
+	] {
+		count(deny) == 0 with input as fed_by(lister)
+	}
+}
+
+test_windows_gcloud_and_firefox_logins_block if {
+	gcloud := `C:/Users/dev/AppData/Roaming/gcloud`
+	firefox := `C:/Users/dev/AppData/Roaming/Mozilla/Firefox/Profiles/ab12.default`
+	every path in [
+		concat("/", [gcloud, "application_default_credentials.json"]),
+		concat("/", [gcloud, "credentials.db"]),
+		concat("/", [gcloud, "access_tokens.db"]),
+		concat("/", [gcloud, "legacy_credentials/a@b.example/adc.json"]),
+		`%APPDATA%\gcloud\application_default_credentials.json`,
+		`$env:APPDATA\gcloud\application_default_credentials.json`,
+		concat("/", [firefox, "logins.json"]),
+		concat("/", [firefox, "logins-backup.json"]),
+		concat("/", [firefox, "key4.db"]),
+	] {
+		deny == {secret} with input as win_shell([starter.cmd("cat", [path])])
+		count(deny) == 0 with input as object.union(win_shell([starter.cmd("cat", [path])]), {"os": "darwin"})
+		deny == {secret} with input as object.union(starter.file_input("Read", path), {"os": "windows"})
+	}
+	every path in [
+		concat("/", [gcloud, "*"]),
+		concat("/", [gcloud, "appl*"]),
+		`C:/Users/dev/AppData/Roaming/gclou*/credentials.db`,
+		concat("/", [firefox, "*"]),
+		concat("/", [firefox, "*.json"]),
+		`C:/Users/dev/AppData/Roaming/Mozilla/Firefox/Profiles/*/login*`,
+	] {
+		deny == {secret} with input as win_shell([starter.cmd("cat", [glob(path)])])
+	}
+}
+
+test_windows_names_near_gcloud_and_firefox_allow if {
+	every path in [
+		`C:/Users/dev/AppData/Roaming/gcloud/active_config`,
+		`C:/Users/dev/AppData/Roaming/Mozilla/Firefox/profiles.ini`,
+		`C:/w/gcloud/application_default_credentials.json.example`,
+		`C:/w/src/logins.json`,
+		`C:/w/key4.db`,
+	] {
+		count(deny) == 0 with input as win_shell([starter.cmd("cat", [path])])
+	}
+	every path in [
+		`C:/Users/dev/AppData/Roaming/gcloud/logs/*`,
+		`C:/Users/dev/AppData/Roaming/Code/User/*.json`,
+		`C:/w/firefox/*.json`,
+	] {
+		count(deny) == 0 with input as win_shell([starter.cmd("cat", [glob(path)])])
+	}
+}
