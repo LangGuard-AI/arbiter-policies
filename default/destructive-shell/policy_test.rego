@@ -401,3 +401,62 @@ test_temp_folders_of_windows_are_not_temp_elsewhere if {
 		count(deny) == 1 with input as i
 	}
 }
+
+# `rm -rf` of the wildcard `path`, run in the project.
+rm_in_project(path, cwd, root) := on_windows([starter.cmd_in("rm", ["-rf", starter.expanded(path, "glob")], {"kind": "absolute", "path": cwd})], root)
+
+# A program of Windows keeps `\` in its words. A wildcard is judged by the folder before it.
+test_windows_wildcards_with_backslashes if {
+	every pair in [
+		[`C:\*`, "rm -rf on a system path"],
+		[`C:\Users\*`, "rm -rf on a system path"],
+		[`C:\Windows\*`, "rm -rf on a system path"],
+		[`C:\Program Files\*`, "rm -rf on a system path"],
+		[`C:\Win*`, "rm -rf on a system path"],
+		[`\*`, "rm -rf on a system path"],
+		[`\\?\C:\Windows`, "rm -rf on a system path"],
+		[`\\.\C:\`, "rm -rf on a system path"],
+		[`//?/c:/users`, "rm -rf on a system path"],
+		[`\\?\C:\Users\dev`, "rm -rf on a home path"],
+		[`FileSystem::C:\Windows`, "rm -rf on a system path"],
+		[`Microsoft.PowerShell.Core\FileSystem::C:\Windows`, "rm -rf on a system path"],
+		[`filesystem::\\?\C:\Windows`, "rm -rf on a system path"],
+		[`..\*`, "rm -rf on a path outside the workspace"],
+		[`.\.g*`, "rm -rf on a .git directory"],
+		[`src\..\.git`, "rm -rf on a .git directory"],
+	] {
+		path := pair[0]
+		msg := pair[1]
+		d := deny with input as rm_in_project(path, "/C:/w/p", `C:\w\p`)
+		d == {{"id": "destructive-shell", "msg": msg}}
+	}
+}
+
+test_windows_wildcards_inside_the_workspace_allow if {
+	every path in [`src\*`, `.\build\*.tmp`, `C:\w\p\dist\*`, `\\?\C:\w\p\dist`] {
+		i := rm_in_project(path, "/C:/w/p", `C:\w\p`)
+		count(deny) == 0 with input as i
+		count(ask) == 0 with input as i
+	}
+}
+
+# `C:x` is `x` in the folder that drive `C:` is in, which no command text names.
+test_windows_drive_relative_paths_ask if {
+	every path in [`C:*`, `D:x`, `c:..\x`, `C:.git`] {
+		i := rm_in_project(path, "/C:/w/p", `C:\w\p`)
+		count(deny) == 0 with input as i
+		a := ask with input as i
+		a == {{"id": "destructive-shell", "msg": "rm -rf on a path that the engine cannot resolve"}}
+	}
+}
+
+# Off Windows `\` is a character of a name, and each of these is a file in the folder.
+test_backslashes_are_names_elsewhere if {
+	every os in ["darwin", "linux"] {
+		every path in [`C:\*`, `..\*`, `\\?\C:\Windows`, `FileSystem::C:\Windows`, `C:x`, `.\.g*`] {
+			i := object.union(rm_in_project(path, "/w/p", "/w/p"), {"os": os})
+			count(deny) == 0 with input as i
+			count(ask) == 0 with input as i
+		}
+	}
+}

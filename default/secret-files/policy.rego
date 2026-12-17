@@ -211,3 +211,265 @@ deny contains hit if {
 	some p in candidates(w.value)
 	secret_path(p)
 }
+
+# Windows. A wildcard, a change of folder and a list of files reach a file that
+# no word of the command names. PowerShell and the programs of Windows take `*`
+# to select names that start with a dot also.
+
+deny contains hit if {
+	starter.windows
+	some k, c in starter.shell_commands
+	some w in opened_words(c)
+	opens_secret(k, c, w)
+}
+
+# `gci $HOME\.ssh | gc` and `ls ~/.aws | xargs cat` open the files that a
+# stage before the reader lists.
+deny contains hit if {
+	starter.windows
+	some p in starter.shell_pipelines
+	some b, stage in p
+	some fed in starter.stage_commands(stage)
+	fed.appended
+	not fed.name in opens_nothing
+	some earlier in array.slice(p, 0, b)
+	some k, c in starter.shell_commands
+	k >= earlier.from
+	k < earlier.to
+	some w in listed_words(c)
+	opens_secret(k, c, w)
+}
+
+# `find ~/.ssh -type f -exec cat {} +` opens the files that `find` gives it.
+deny contains hit if {
+	starter.windows
+	some c in starter.shell_commands
+	is_number(c.finder)
+	not c.name in opens_nothing
+	lister := starter.shell_commands[c.finder]
+	some w in listed_words(lister)
+	opens_secret(c.finder, lister, w)
+}
+
+# Programs that look at names and sizes and do not show what a file holds.
+opens_nothing := not_readers | {"du", "df", "find", "file", "realpath", "readlink", "basename", "dirname", "cd", "pushd"}
+
+opened_words(c) := array.concat(operand_words(c), [r.target | some r in c.redirections; r.op in {"<", "<>"}])
+
+operand_words(c) := [] if c.name in opens_nothing
+
+operand_words(c) := [w |
+	some k, w in array.slice(c.args, 0, min([message_start(c), read_end(c)]))
+	not k in names(c)
+	not startswith(w.value, "--exclude")
+] if {
+	not c.name in opens_nothing
+}
+
+# The folders and the name tests of `ls` and `find`, as the wildcards that select
+# the same files.
+listed_words(c) := [{"value": concat("/", [trim_right(folder, `/\`), name]), "expands": ["glob"]} |
+	some folder in listed_folders(c)
+	some name in listed_names(c)
+] if {
+	c.name in {"ls", "find", "gfind"}
+}
+
+# The start folders of `find` are before its first option.
+listed_folders(c) := folders_or_here([w.value |
+	some k, w in c.args
+	not startswith(w.value, "-")
+	c.name != "ls"
+	count([o | some j, o in c.args; j <= k; startswith(o.value, "-")]) == 0
+]) if {
+	c.name != "ls"
+}
+
+listed_folders(c) := folders_or_here([w.value | some w in c.args; not startswith(w.value, "-")]) if c.name == "ls"
+
+folders_or_here(found) := found if count(found) > 0
+
+folders_or_here(found) := ["."] if count(found) == 0
+
+listed_names(c) := names_or_all({w.value |
+	some k, option in c.args
+	option.value in {"-name", "-iname"}
+	w := c.args[k + 1]
+})
+
+names_or_all(found) := found if count(found) > 0
+
+names_or_all(found) := {"*"} if count(found) == 0
+
+# The word as it is written, and the word in each folder that it can be read in.
+opens_secret(_, _, w) if {
+	some path in candidates(w.value)
+	selects_secret(path, w)
+}
+
+opens_secret(k, c, w) if {
+	regex.match(`^[^\\/~$%-]`, w.value)
+	not regex.match(`^[A-Za-z]:`, w.value)
+	some folder in folders(k, c)
+	selects_secret(concat("/", [folder, w.value]), w)
+}
+
+folders(_, c) := {c.cwd.path} if c.cwd.kind in {"absolute", "relative"}
+
+folders(_, c) := {concat("/", ["~", c.cwd.path])} if c.cwd.kind == "home"
+
+# `cd $env:LOCALAPPDATA\...` leaves the folder unknown. The `cd` still names it.
+folders(k, c) := {t.value |
+	some j, d in starter.shell_commands
+	j < k
+	d.name in {"cd", "chdir", "pushd"}
+	some t in d.args
+	not startswith(t.value, "-")
+} if {
+	c.cwd.kind == "unknown"
+}
+
+selects_secret(path, _) if secret_path(path)
+
+selects_secret(path, w) if {
+	regex.match(`[*?\[]`, path)
+	wildcard_word(w)
+	secret_selector(starter.path_parts(lower(replace(path, `\`, "/"))))
+}
+
+# A word that a program reads as a wildcard: one that the shell expands, and one
+# that is written as a path or as a `.env` name. In `jq '.*'` it is not.
+wildcard_word(w) if "glob" in w.expands
+
+wildcard_word(w) if regex.match(`(?i)^(([a-z]:|~|\$[^\\/]*|%[^\\/]*%|\.\.?)[\\/]|\.env[*?\[])`, w.value)
+
+# True when `part` of a path, which can be a wildcard, matches `name`.
+matches(part, name) if part == name
+
+matches(part, name) if {
+	regex.match(`[*?\[]`, part)
+	regex.match(wildcard_regex(part), name)
+}
+
+wildcard_regex(part) := concat("", ["^", translated, "$"]) if {
+	escaped := regex.replace(part, `[.+^$(){}|]`, `\$0`)
+	translated := replace(replace(replace(replace(escaped, "*", ".*"), "?", "."), `[!`, "[^"), `[\^`, "[^")
+}
+
+# `part` is written for `name`: it does not also match a name with no relation to it.
+names_it(part, name) if part == name
+
+names_it(part, name) if {
+	matches(part, name)
+	not matches(part, "qz")
+	not matches(part, "qz.qz")
+}
+
+# `*` as a folder selects a store only directly below a home directory. In each
+# other place it would select a store in each project.
+folder_part(parts, at, name) if names_it(parts[at], name)
+
+folder_part(parts, at, _) if {
+	parts[at] == "*"
+	home_part(parts, at - 1)
+}
+
+home_part(parts, at) if parts[at] in {"~", "%userprofile%", "$userprofile", "$env:userprofile", "${env:userprofile}"}
+
+home_part(parts, at) if parts[at - 1] == "users"
+
+app_data_above(parts, at) if {
+	some k, part in parts
+	k < at
+	regex.match(`^(appdata|%(local)?appdata%|\$\{?(env:)?(local)?appdata\}?)$`, part)
+}
+
+env_names := {".env", ".env.local", ".env.production", ".env.development", ".env.staging", ".env.test", ".netrc", ".npmrc", ".git-credentials"}
+
+ssh_keys := {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk"}
+
+gcloud_files := {"application_default_credentials.json", "credentials.db", "access_tokens.db"}
+
+registry_files := {"sam", "system", "security"}
+
+# The folders and the file names of each store.
+stores := [
+	[[".ssh"], ssh_keys],
+	[[".aws"], {"credentials"}],
+	[[".kube"], {"config"}],
+	[[".docker"], {"config.json"}],
+	[[".config", "gcloud"], gcloud_files],
+	[["system32", "config"], registry_files],
+	[["system32", "config", "regback"], registry_files],
+]
+
+browser_files := {"login data", "login data for account", "cookies", "login data-journal", "login data for account-journal", "cookies-journal"}
+
+secret_selector(parts) if {
+	some name in env_names
+	names_it(parts[count(parts) - 1], name)
+}
+
+secret_selector(parts) if {
+	some [folders_of, files] in stores
+	at := (count(parts) - count(folders_of)) - 1
+	at >= 0
+	every k, folder in folders_of {
+		folder_part(parts, at + k, folder)
+	}
+	some name in files
+	matches(parts[count(parts) - 1], name)
+}
+
+secret_selector(parts) if {
+	some at, part in parts
+	names_it(part, "microsoft")
+	app_data_above(parts, at)
+	below_microsoft(parts, at + 1)
+}
+
+below_microsoft(parts, at) if {
+	some name in {"credentials", "protect"}
+	names_it(parts[at], name)
+}
+
+below_microsoft(parts, at) if {
+	parts[at] == "*"
+	at + 1 < count(parts)
+}
+
+secret_selector(parts) if {
+	last := count(parts) - 1
+	app_data_above(parts, last)
+	some name in browser_files
+	names_it(parts[last], name)
+}
+
+# Each file of the folder of a browser profile.
+secret_selector(parts) if {
+	last := count(parts) - 1
+	app_data_above(parts, last)
+	regex.match(`^\*+(\.\*+)?$`, parts[last])
+	profile_folder(parts, last - 1)
+}
+
+profile_folder(parts, at) if parts[at] in {"default", "network"}
+
+profile_folder(parts, at) if startswith(parts[at], "profile ")
+
+profile_folder(parts, at) if {
+	parts[at] == "*"
+	parts[at - 1] == "user data"
+}
+
+profile_folder(parts, at) if {
+	parts[at] == "*"
+	parts[at - 1] == "*"
+	parts[at - 2] == "user data"
+}
+
+secret_selector(parts) if {
+	last := count(parts) - 1
+	names_it(parts[last], "ntuser.dat")
+	home_part(parts, last - 1)
+}

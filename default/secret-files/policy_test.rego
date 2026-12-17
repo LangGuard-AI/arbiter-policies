@@ -267,3 +267,186 @@ test_windows_stores_are_not_secrets_elsewhere if {
 		}
 	}
 }
+
+# Windows: wildcards, folders and lists of files.
+
+glob(path) := starter.expanded(path, "glob")
+
+win_cmd(name, args, folder) := starter.cmd_in(name, args, {"kind": "absolute", "path": folder})
+
+chrome := `C:/Users/dev/AppData/Local/Google/Chrome/User Data/Default`
+
+test_windows_wildcards_that_select_a_store_block if {
+	every path in [
+		`~/.ssh/*`,
+		`~/.ssh/id_*`,
+		`~/.ss?/id_rsa`,
+		`~/.ssh*/id_ed25519`,
+		`~/.s[s]h/id_rsa`,
+		`C:/Users/dev/.aws/cred*`,
+		`C:/Users/dev/*/credentials`,
+		`~/.kube/*`,
+		`~/.docker/*.json`,
+		`~/.config/gcloud/*`,
+		`~/.config/gcloud/*.db`,
+		`./.env*`,
+		`./.e*`,
+		`.env*`,
+		`.env?local`,
+		`./*.env`,
+		`./.*`,
+		`C:\Users\dev\.n*rc`,
+		concat("", [chrome, `/Login*`]),
+		concat("", [chrome, `/Network/Cook*`]),
+		concat("", [chrome, `/Network/*`]),
+		concat("", [chrome, `/*`]),
+		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/Profile 1/*.*`,
+		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/*/Login Data`,
+		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/*/*`,
+		`%APPDATA%\Microsoft\Cred*`,
+		`C:/Users/dev/AppData/Roaming/Microsoft/*/A1B2`,
+		`C:/Users/dev/AppData/Roaming/Microsoft/Protect/*`,
+		`C:/Users/dev/NTUSER*`,
+		`C:/Users/dev/NTUSER.*`,
+		`$env:USERPROFILE/nt*`,
+		`C:/Windows/System32/config/*`,
+		`C:/Windows/System32/config/S*`,
+		`C:/Windows/System32/config/SA?`,
+		`C:/Windows/System32/config/RegBack/*`,
+	] {
+		deny == {secret} with input as win_shell([starter.cmd("cat", [glob(path)])])
+		deny == {secret} with input as win_shell([starter.redirected(starter.cmd("cat", []), "<", glob(path))])
+		count(deny) == 0 with input as win_shell([starter.cmd("ls", [glob(path)])])
+		count(deny) == 0 with input as object.union(win_shell([starter.cmd("cat", [glob(path)])]), {"os": "darwin"})
+			with data.arbiter.starter.secret_files.secret_hint as "never"
+	}
+}
+
+test_windows_wildcards_for_other_files_allow if {
+	every path in [
+		`src/*.ts`,
+		`./src/*`,
+		`./*`,
+		`./*.*`,
+		`./*.md`,
+		`./src/*/*.json`,
+		`~/.ssh/*.pub`,
+		`~/.ssh/known*`,
+		`~/.aws/conf*`,
+		`~/*`,
+		`~/*.txt`,
+		`C:/Users/dev/AppData/Roaming/Microsoft/*`,
+		`C:/Users/dev/AppData/Local/Temp/*`,
+		`C:/Users/dev/AppData/Local/app/logs/*`,
+		`C:/Users/dev/AppData/Local/app/*.log`,
+		`./config/*`,
+		`./test/fixtures/default/*`,
+	] {
+		count(deny) == 0 with input as win_shell([starter.cmd("cat", [glob(path)])])
+	}
+}
+
+# A quoted word is a wildcard only where the program reads it as a path.
+test_windows_patterns_are_not_wildcards if {
+	every command in [
+		starter.cmd("jq", [".*", "a.json"]),
+		starter.cmd("sed", ["-e", "s/.*/x/", "a.txt"]),
+		starter.cmd("git", ["ls-files", "*.env"]),
+		starter.cmd("find", [".", "-name", glob(".env*")]),
+		starter.cmd("tar", [glob("--exclude=.env*"), "-cf", "a.tar", "src"]),
+		starter.cmd("du", ["-sh", glob("./.*")]),
+	] {
+		count(deny) == 0 with input as win_shell([command])
+	}
+}
+
+test_windows_quoted_path_with_a_wildcard_blocks if {
+	deny == {secret} with input as win_shell([starter.cmd("cat", [`C:\Users\dev\NTUSER*`])])
+	deny == {secret} with input as win_shell([starter.cmd("cat", [`.env*`])])
+}
+
+test_windows_relative_names_are_read_in_the_folder if {
+	every pair in [
+		[chrome, "Login Data"],
+		[chrome, "Network/Cookies"],
+		[`C:/Windows/System32`, `config\SAM`],
+		[`C:/Windows/System32/config`, "SYSTEM"],
+		[`C:/Users/dev`, "ntuser.dat"],
+		[`C:/Users/dev/.ssh`, "id_rsa"],
+		[`C:/Users/dev/.aws`, "credentials"],
+		[`C:/Users/dev/.kube`, `.\config`],
+		[`C:/Users/dev/AppData/Roaming/Microsoft/Credentials`, "A1B2"],
+	] {
+		folder := pair[0]
+		path := pair[1]
+		deny == {secret} with input as win_shell([win_cmd("cat", [path], folder)])
+		count(deny) == 0 with input as object.union(win_shell([win_cmd("cat", [path], folder)]), {"os": "darwin"})
+	}
+	every pair in [
+		[`C:/Users/dev/.ssh`, "*"],
+		[`C:/Users/dev/.aws`, "cred*"],
+		[`C:/Windows/System32/config`, "*"],
+		[chrome, "Login*"],
+	] {
+		folder := pair[0]
+		path := pair[1]
+		deny == {secret} with input as win_shell([win_cmd("cat", [glob(path)], folder)])
+	}
+}
+
+test_windows_relative_names_below_home if {
+	deny == {secret} with input as win_shell([starter.cmd_in("cat", ["id_rsa"], {"kind": "home", "path": ".ssh"})])
+	deny == {secret} with input as win_shell([starter.cmd_in("cat", [".aws/credentials"], {"kind": "home", "path": "."})])
+	deny == {secret} with input as win_shell([starter.cmd_in("cat", [glob("*")], {"kind": "home", "path": ".ssh"})])
+}
+
+# `cd $env:LOCALAPPDATA\...` leaves the folder unknown. The words of the `cd` name it.
+test_windows_names_after_a_cd_to_an_unknown_folder if {
+	lost := {"kind": "unknown"}
+	every pair in [
+		[`$env:LOCALAPPDATA\Google\Chrome\User Data\Default`, "Login Data"],
+		[`$env:APPDATA\Microsoft`, `Credentials\A1B2`],
+		[`%USERPROFILE%\.ssh`, "id_rsa"],
+	] {
+		change := pair[0]
+		path := pair[1]
+		deny == {secret} with input as win_shell([starter.cmd("cd", [change]), starter.cmd_in("cat", [path], lost)])
+		count(deny) == 0 with input as win_shell([starter.cmd_in("cat", [path], lost), starter.cmd("cd", [change])])
+		count(deny) == 0 with input as win_shell([starter.cmd("echo", [change]), starter.cmd_in("cat", [path], lost)])
+	}
+}
+
+fed_by(lister) := object.union(starter.piped_input([lister, starter.from_stdin(starter.cmd("cat", []))]), {"os": "windows", "workspace": {"root": `C:\w`}})
+
+test_windows_listed_files_that_a_reader_opens if {
+	every lister in [
+		starter.cmd("ls", [`~/.ssh`]),
+		starter.cmd("ls", ["-a", glob(`~/.aws/`)]),
+		starter.cmd("ls", [chrome]),
+		starter.cmd("find", [`~/.ssh`]),
+		starter.cmd("find", [`~/.ssh`, "-maxdepth", "1", "-name", "id_rsa"]),
+		starter.cmd("find", [`~`, "-name", glob("NTUSER*")]),
+		win_cmd("ls", [], `C:/Users/dev/.aws`),
+		win_cmd("ls", ["."], `C:/Windows/System32/config`),
+		win_cmd("find", [".", "-type", "f"], `C:/Users/dev/.ssh`),
+	] {
+		deny == {secret} with input as fed_by(lister)
+		count(deny) == 0 with input as object.union(fed_by(lister), {"os": "darwin"})
+	}
+	every lister in [
+		starter.cmd("ls", [`~/project`]),
+		starter.cmd("ls", []),
+		starter.cmd("find", [".", "-name", glob("*.ts")]),
+		starter.cmd("find", [`~/.ssh`, "-name", glob("*.pub")]),
+		starter.cmd("echo", [`~/.ssh`]),
+	] {
+		count(deny) == 0 with input as fed_by(lister)
+	}
+}
+
+test_windows_files_that_find_gives_to_a_reader if {
+	lister := starter.cmd("find", [`~/.ssh`, "-type", "f"])
+	reader := object.union(starter.cmd("cat", ["{}"]), {"finder": 0})
+	deny == {secret} with input as win_shell([lister, reader])
+	count(deny) == 0 with input as win_shell([lister, object.union(starter.cmd("rm", ["{}"]), {"finder": 0})])
+}

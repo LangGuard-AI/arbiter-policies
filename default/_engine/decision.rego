@@ -152,7 +152,19 @@ fold_path(p) := p if not ignores_case
 # `x\y/../..` hide a climb out of the workspace.
 posix_path(p) := p if not windows
 
-posix_path(p) := rooted(replace(p, `\`, "/")) if windows
+posix_path(p) := rooted(unprefixed(replace(p, `\`, "/"))) if windows
+
+# `\\?\C:\x`, `\\.\C:\x` and `FileSystem::C:\x` name the same file as `C:\x`.
+unprefixed(p) := regex.replace(
+	regex.replace(p, `(?i)^(microsoft\.powershell\.core/)?filesystem::`, ""),
+	`^//[?.]/([A-Za-z]:)(/|$)`, "$1$2",
+)
+
+# `C:x` is `x` in the folder that drive `C:` is in. No command text names that folder.
+drive_relative(t) if {
+	windows
+	regex.match(`^[A-Za-z]:[^/]`, posix_path(t))
+}
 
 rooted(p) := concat("", ["/", p]) if regex.match(`^[A-Za-z]:(/|$)`, p)
 
@@ -298,6 +310,10 @@ class_at(t, base, at) := "home" if {
 	regex.match(`^/(private/)?(tmp|var/tmp|var/folders)/.`, at.path)
 } else := "temp" if {
 	windows_temp(at.path)
+} else := "temp" if {
+	# A wildcard for the files of `%TEMP%`: `base` is the folder itself.
+	base != t
+	windows_temp(concat("/", [at.path, "x"]))
 } else := "loose" if {
 	startswith(at.path, root_prefix)
 } else := "outside"
@@ -362,23 +378,26 @@ no_dot_unit([u]) if regex.match(`^\[![^\[]*\.[^\[]*\]$`, u)
 
 names_git(_, at) if ".git" in split(lower(at.path), "/")
 
-names_git(t, _) if ".git" in split(lower(t), "/")
+names_git(t, _) if ".git" in split(lower(posix_path(t)), "/")
 
 # `.*`, `.g*`, `.[!.]*` and `.??*` match `.git`. A glob that does not start
 # with a dot does not match a name that does.
 names_git(t, _) if {
-	some part in split(t, "/")
+	some part in split(posix_path(t), "/")
 	startswith(part, ".")
 	regex.match(`[*?\[]`, part)
 	pattern := replace(replace(replace(replace(part, ".", `\.`), "*", ".*"), "?", "."), "[!", "[^")
 	regex.match(concat("", ["^(?i:", pattern, ")$"]), ".git")
 }
 
-glob_base(t) := p if {
+glob_base(t) := t if {
+	drive_relative(t)
+} else := p if {
 	regex.match(`[*?\[]`, t)
-	comps := split(t, "/")
+	written := posix_path(t)
+	comps := split(written, "/")
 	globs := [k | some k, c in comps; regex.match(`[*?\[]`, c)]
-	p := non_empty(concat("/", array.slice(comps, 0, min(globs))), t)
+	p := non_empty(concat("/", array.slice(comps, 0, min(globs))), written)
 } else := t
 
 non_empty(p, _) := p if p != ""
@@ -416,17 +435,20 @@ place(_, v) := {"kind": "absolute", "path": normalize_path(q)} if {
 place(cwd, v) := {"kind": "absolute", "path": normalize_path(concat("/", [fold_path(cwd.path), q]))} if {
 	q := fold_path(posix_path(v))
 	not startswith(q, "/")
+	not drive_relative(v)
 	cwd.kind == "absolute"
 }
 
 place(cwd, v) := {"kind": "relative", "path": normalize_path(concat("/", [cwd.path, q]))} if {
 	q := fold_path(posix_path(v))
 	not startswith(q, "/")
+	not drive_relative(v)
 	cwd.kind == "relative"
 }
 
 place(cwd, v) := {"kind": "home", "path": ""} if {
 	not startswith(fold_path(posix_path(v)), "/")
+	not drive_relative(v)
 	cwd.kind == "home"
 	not workspace_home
 }
@@ -436,6 +458,7 @@ place(cwd, v) := {"kind": "home", "path": ""} if {
 place(cwd, v) := {"kind": "absolute", "path": normalize_path(concat("/", [workspace_home, fold_path(cwd.path), q])), "below_home": true} if {
 	q := fold_path(posix_path(v))
 	not startswith(q, "/")
+	not drive_relative(v)
 	cwd.kind == "home"
 }
 
