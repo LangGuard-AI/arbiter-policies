@@ -794,8 +794,9 @@ test_windows_names_with_a_dot_or_a_space_at_the_end if {
 		deny == {secret} with input as win_shell([starter.cmd("cat", [path])])
 		deny == {secret} with input as object.union(starter.file_input("Read", path), {"os": "windows"})
 	}
-	every path in [`C:/w/src./main.ts`, `C:/w/../notes.txt`] {
+	every path in [`C:/w/src./main.ts`, `C:/w/../notes.txt`, `C:/Users/dev/.ssh/id_rsa.pub`, `C:/Users/dev/.ssh./id_rsa.pub`] {
 		count(deny) == 0 with input as win_shell([starter.cmd("cat", [path])])
+		count(deny) == 0 with input as object.union(starter.file_input("Read", path), {"os": "windows"})
 	}
 }
 
