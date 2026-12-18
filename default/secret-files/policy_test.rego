@@ -787,16 +787,14 @@ test_windows_names_with_a_dot_or_a_space_at_the_end if {
 		`C:/w/.env.`,
 		`C:/w/.env::$DATA`,
 		`C:/w/.netrc .`,
+		# Windows opens the example file and the public key, and the line stays refused.
+		`C:/w/.env.example.`,
+		`C:/Users/dev/.ssh/id_rsa.pub.`,
 	] {
 		deny == {secret} with input as win_shell([starter.cmd("cat", [path])])
 		deny == {secret} with input as object.union(starter.file_input("Read", path), {"os": "windows"})
 	}
-	every path in [
-		`C:/w/.env.example.`,
-		`C:/w/src./main.ts`,
-		`C:/w/../notes.txt`,
-		`C:/Users/dev/.ssh/id_rsa.pub.`,
-	] {
+	every path in [`C:/w/src./main.ts`, `C:/w/../notes.txt`] {
 		count(deny) == 0 with input as win_shell([starter.cmd("cat", [path])])
 	}
 }
@@ -832,16 +830,23 @@ test_windows_a_search_from_above_a_home_folder if {
 		`\\host\share\Users`,
 		`C:/Users/bob`,
 		`~/../bob`,
-	] {
-		deny == {secret} with input as fed_by(found(folder, "id_rsa"))
-	}
-	every folder in [
+		`C:\Windows\..\Users`,
+		`C:\Users\..\Users`,
+		`/c/Windows/../Users`,
+		`$env:HOMEDRIVE\Users`,
+		`D:\homes\users`,
+		`..\Users`,
+		# A project folder of this name is refused too. It costs one refused search.
 		`src\users`,
 		`src/users/alice`,
 		`C:/w/app/users`,
 		`users`,
 		`./users`,
 		`users/alice`,
+	] {
+		deny == {secret} with input as fed_by(found(folder, "id_rsa"))
+	}
+	every folder in [
 		`~/project/..//other`,
 		`~/../other/src`,
 		`~/project`,
@@ -849,7 +854,6 @@ test_windows_a_search_from_above_a_home_folder if {
 	] {
 		count(deny) == 0 with input as fed_by(win_cmd("find", [folder, "-name", "id_rsa"], `C:/Users/dev/proj`))
 	}
-	deny == {secret} with input as fed_by(win_cmd("find", ["users", "-name", "id_rsa"], `C:/`))
 }
 
 test_windows_name_rules_need_a_reader_of_names if {
@@ -864,11 +868,24 @@ test_windows_name_rules_need_a_reader_of_names if {
 }
 
 test_windows_shares_and_mounts_above_a_home_folder if {
-	every folder in [`\\host\share\Users\`, `\\host\c$\Users\alice`, `$env:LOCALAPPDATA`, `C:/Users/dev/AppData`] {
+	every folder in [`\\host\share\Users\`, `\\host\c$\Users\alice`, `$env:LOCALAPPDATA`, `C:/Users/dev/AppData`, `/mnt/c/src/users`, `/data/x/users`] {
 		deny == {secret} with input as fed_by(found(folder, "id_rsa"))
 	}
-	every folder in [`/mnt/c/src/users`, `/data/x/users`, `Users`, `.\Users`] {
-		count(deny) == 0 with input as fed_by(win_cmd("find", [folder, "-name", "id_rsa"], `C:/Users/dev/proj`))
+}
+
+# A folder written with `?` only is not too broad to count.
+test_windows_question_marks_for_a_folder_of_a_store if {
+	every path in [
+		`~/????/id_rsa`,
+		`~/????/credentials`,
+		`~/???????/config.json`,
+		`~/*.????/config`,
+		`~/*.???/id_rsa`,
+		`$env:APPDATA/??????/credentials.db`,
+		`$env:APPDATA/?????????/Credentials/ABC`,
+		`C:/w/*.???`,
+	] {
+		deny == {secret} with input as win_shell([starter.cmd("cat", [glob(path)])])
 	}
 }
 

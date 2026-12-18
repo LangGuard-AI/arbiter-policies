@@ -175,6 +175,24 @@ windows_app_data := `(appdata/(roaming|local)|%(local)?appdata%|\$\{?(env:)?(loc
 # the name of its main stream. A part that is `.` or `..` stays.
 windows_path(p) := regex.replace(trim_suffix(slashes(p), "::$data"), `([^/. ])[. ]+(/|$)`, "$1$2")
 
+# `.env.example.` opens the example file and `id_rsa.pub.` the public key. Each stays refused as
+# it is written.
+secret_path(p) if {
+	starter.windows
+	name := regex.replace(slashes(p), `^.*/`, "")
+	startswith(name, ".env.")
+	not example_file(name)
+}
+
+secret_path(p) if {
+	starter.windows
+	parts := starter.path_parts(slashes(p))
+	some k, c in parts
+	c == ".ssh"
+	startswith(parts[k + 1], "id_")
+	not endswith(parts[k + 1], ".pub")
+}
+
 # The credential stores and the keys that protect them.
 secret_path(p) if {
 	starter.windows
@@ -341,11 +359,7 @@ names_a_store_file(name) if {
 
 searched_files := ((ssh_keys | gcloud_files) | (browser_files | firefox_files)) | {"credentials", "config", "config.json"}
 
-# A relative `users` can be a folder of the project, so it is read in its folder below.
-from_home(_, _, folder) if {
-	holds_homes(folder)
-	not regex.match(`(?i)^(\.[\\/])?users([\\/]|$)`, folder)
-}
+from_home(_, _, folder) if holds_homes(folder)
 
 from_home(k, c, folder) if {
 	not regex.match(`^([\\/~$%]|[A-Za-z]:)`, folder)
@@ -375,9 +389,6 @@ holds_homes(folder) if {
 	count(below) - up <= up
 }
 
-# A share of another machine that has the home folders.
-holds_homes(folder) if regex.match(`(?i)^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]users[\\/]?$`, folder)
-
 home_mark(parts, at) if home_part(parts, at)
 
 home_mark(parts, at) if parts[at] in app_data_names
@@ -386,27 +397,9 @@ app_data_names := {"appdata", "%appdata%", "%localappdata%", "$appdata", "$env:a
 
 home_folder(parts, at) if parts[at] in app_data_names
 
-home_folder(parts, at) if users_folder(parts, at)
-
-# The folder `Users` of a drive. A folder of a project can have the same name.
-users_folder(parts, at) if {
-	parts[at] == "users"
-	drive_above(parts, at)
-}
-
-drive_above(_, at) if at == 0
-
-drive_above(parts, at) if {
-	at == 1
-	regex.match(`^([a-z]:?|%systemdrive%|\$\{?(env:)?systemdrive\}?)$`, parts[0])
-}
-
-drive_above(parts, at) if {
-	at == 2
-	parts[0] in {"mnt", "cygdrive"}
-}
-
-drive_above(parts, at) if regex.match(`^[a-z]\$$`, parts[at - 1])
+# Each folder named `users` counts. A project folder of that name costs one refused search, and a
+# narrower rule misses `..` and variables that name the drive.
+home_folder(parts, at) if parts[at] == "users"
 
 home_folder(parts, at) if {
 	parts[at] in {"roaming", "local"}
@@ -525,9 +518,12 @@ wildcard_word(w) if "glob" in w.expands
 wildcard_word(w) if regex.match(`(?i)^(([a-z]:|~|\$[^\\/]*|%[^\\/]*%|\.\.?)[\\/]|\.env[*?\[])`, w.value)
 
 # True when `part` of a path, which can be a wildcard, matches `name`.
-matches(part, name) if part == name
+matches(part, name) if matches_each_mark(part, name)
 
-matches(part, name) if {
+# Here each `?` stands for one character.
+matches_each_mark(part, name) if part == name
+
+matches_each_mark(part, name) if {
 	regex.match(`[*?\[]`, part)
 	regex.match(wildcard_regex(part), name)
 }
@@ -547,11 +543,12 @@ wildcard_regex(part) := concat("", ["^", translated, "$"]) if {
 	translated := replace(replace(replace(replace(escaped, "*", ".*"), "?", "."), `[!`, "[^"), `[\^`, "[^")
 }
 
-# `part` is written for `name`: it does not also match a name with no relation to it.
+# `part` is written for `name`: it does not also match a name with no relation to it. That test
+# takes one character for each `?`, or `????` would count as too broad for each name.
 names_it(part, name) if {
 	matches(part, name)
-	not matches(part, "qz")
-	not matches(part, "qz.qz")
+	not matches_each_mark(part, "qz")
+	not matches_each_mark(part, "qz.qz")
 }
 
 # `*` as a folder selects a store only directly below a home directory. In each
@@ -565,10 +562,7 @@ folder_part(parts, at, _) if {
 
 home_part(parts, at) if parts[at] in {"~", "%userprofile%", "$userprofile", "$env:userprofile", "${env:userprofile}"}
 
-home_part(parts, at) if {
-	users_folder(parts, at - 1)
-	parts[at]
-}
+home_part(parts, at) if parts[at - 1] == "users"
 
 app_data_above(parts, at) if {
 	some k, part in parts
