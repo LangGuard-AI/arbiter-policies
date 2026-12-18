@@ -146,6 +146,24 @@ test_matched_sorted_by_policy_then_reason if {
 	d.policy_id == "starter/destructive-shell"
 }
 
+# `direct` has the BLOCKs of `matched` that the words as written give, and only those.
+test_direct_has_the_blocks_of_the_words_as_written if {
+	words := bash_input([cmd("cat", [".env"]), cmd("rm", ["-rf", "/etc", home("~/a")]), cmd("npm", ["install", "x"])])
+	d := decision with input as words with data.arbiter.config as shipped_config
+	direct == [m | some m in d.matched; m.verdict == "BLOCK"] with input as words with data.arbiter.config as shipped_config
+	count(direct) == 3 with input as words with data.arbiter.config as shipped_config
+	direct == [] with input as words with data.arbiter.config as {"starter": {"destructive-shell": {"on": false}, "secret-files": {"on": false}}}
+}
+
+# A name that the engine made is not a word as written: `decision` has its BLOCK, `direct` does not.
+test_direct_leaves_out_the_names_that_the_engine_made if {
+	glob := {"test": "word", "value": `~/.ssh/*`, "expands": ["glob"]}
+	made := object.union(bash_input([object.union(cmd("cat", [expanded(`~/.ssh/*`, "glob")]), {"opens": [glob]})]), {"os": "windows"})
+	d := decision with input as made with data.arbiter.config as shipped_config
+	d.verdict == "BLOCK"
+	direct == [] with input as made with data.arbiter.config as shipped_config
+}
+
 test_ask_when_only_ask_fires if {
 	d := decision with input as bash_input([cmd("npm", ["install", "left-pad"])])
 		with data.arbiter.config as shipped_config

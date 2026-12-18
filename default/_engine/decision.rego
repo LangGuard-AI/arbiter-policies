@@ -100,6 +100,24 @@ hits contains [0, "secret-files", r.msg] if {
 	some r in data.arbiter.starter.secret_files.deny
 }
 
+# The BLOCKs that the words of the call give as they are written, in the form of
+# `matched`. Their time grows with the words alone: the engine asks for them in a
+# second query, and a call whose `decision` runs out of time still gets BLOCK for one.
+direct := [m |
+	some h in sort(direct_hits)
+	m := {"policy_id": concat("", ["starter/", h[0]]), "verdict": "BLOCK", "reason": h[1]}
+]
+
+direct_hits contains ["destructive-shell", r.msg] if {
+	enabled("destructive-shell")
+	some r in data.arbiter.starter.destructive_shell.deny
+}
+
+direct_hits contains ["secret-files", r.msg] if {
+	enabled("secret-files")
+	some r in data.arbiter.starter.secret_files.direct
+}
+
 hits contains [1, "pipe-to-shell", r.msg] if {
 	enabled("pipe-to-shell")
 	some r in data.arbiter.starter.pipe_to_shell.ask

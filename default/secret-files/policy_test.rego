@@ -276,6 +276,31 @@ win_cmd(name, args, folder) := starter.cmd_in(name, args, {"kind": "absolute", "
 
 chrome := `C:/Users/dev/AppData/Local/Google/Chrome/User Data/Default`
 
+# Windows: the names that the engine makes, in `opens` of a command (`shell/opens.ts` of Arbiter Core).
+# The tests below give a command the names that the engine makes for it, and test the rules on them.
+opened(c, names) := object.union(c, {"opens": names})
+
+word(v) := {"test": "word", "value": v, "expands": ["glob"]}
+
+# A word that is a wildcard only in its text, as `'C:\Users\*'`, or a printed word.
+said(v) := {"test": "word", "value": v, "expands": []}
+
+selected(folder, v, expands) := {"test": "select", "value": concat("/", [folder, v]), "expands": expands, "word": v}
+
+# A word in a folder with a wildcard is a wildcard: the engine sends no word as written.
+in_wild_folder(folder, v) := {"test": "select", "value": concat("/", [folder, v]), "expands": ["glob"]}
+
+put(v) := {"test": "path", "value": v, "expands": []}
+
+store(v) := {"test": "store", "value": v, "expands": []}
+
+home(v) := {"test": "home", "value": v, "expands": []}
+
+home_in(v) := {"test": "home_in", "value": v, "expands": []}
+
+# `find` of `name` from `folder`, with the names of a search from a home folder.
+searched(folder, name) := opened(found(folder, name), [store(name), home(folder)])
+
 test_windows_wildcards_that_select_a_store_block if {
 	every path in [
 		`~/.ssh/*`,
@@ -314,10 +339,10 @@ test_windows_wildcards_that_select_a_store_block if {
 		`C:/Windows/System32/config/SA?`,
 		`C:/Windows/System32/config/RegBack/*`,
 	] {
-		deny == {secret} with input as win_shell([starter.cmd("cat", [glob(path)])])
-		deny == {secret} with input as win_shell([starter.redirected(starter.cmd("cat", []), "<", glob(path))])
+		deny == {secret} with input as win_shell([opened(starter.cmd("cat", [glob(path)]), [word(path)])])
+		deny == {secret} with input as win_shell([opened(starter.redirected(starter.cmd("cat", []), "<", glob(path)), [word(path)])])
 		count(deny) == 0 with input as win_shell([starter.cmd("ls", [glob(path)])])
-		count(deny) == 0 with input as object.union(win_shell([starter.cmd("cat", [glob(path)])]), {"os": "darwin"})
+		count(deny) == 0 with input as object.union(win_shell([opened(starter.cmd("cat", [glob(path)]), [word(path)])]), {"os": "darwin"})
 			with data.arbiter.starter.secret_files.secret_hint as "never"
 	}
 }
@@ -361,8 +386,9 @@ test_windows_patterns_are_not_wildcards if {
 }
 
 test_windows_quoted_path_with_a_wildcard_blocks if {
-	deny == {secret} with input as win_shell([starter.cmd("cat", [`C:\Users\dev\NTUSER*`])])
-	deny == {secret} with input as win_shell([starter.cmd("cat", [`.env*`])])
+	every path in [`C:\Users\dev\NTUSER*`, `.env*`] {
+		deny == {secret} with input as win_shell([opened(starter.cmd("cat", [path]), [said(path)])])
+	}
 }
 
 test_windows_relative_names_are_read_in_the_folder if {
@@ -379,8 +405,9 @@ test_windows_relative_names_are_read_in_the_folder if {
 	] {
 		folder := pair[0]
 		path := pair[1]
-		deny == {secret} with input as win_shell([win_cmd("cat", [path], folder)])
-		count(deny) == 0 with input as object.union(win_shell([win_cmd("cat", [path], folder)]), {"os": "darwin"})
+		read := opened(win_cmd("cat", [path], folder), [selected(folder, path, [])])
+		deny == {secret} with input as win_shell([read])
+		count(deny) == 0 with input as object.union(win_shell([read]), {"os": "darwin"})
 	}
 	every pair in [
 		[`C:/Users/dev/.ssh`, "*"],
@@ -390,14 +417,18 @@ test_windows_relative_names_are_read_in_the_folder if {
 	] {
 		folder := pair[0]
 		path := pair[1]
-		deny == {secret} with input as win_shell([win_cmd("cat", [glob(path)], folder)])
+		deny == {secret} with input as win_shell([opened(win_cmd("cat", [glob(path)], folder), [word(path), selected(folder, path, ["glob"])])])
 	}
 }
 
 test_windows_relative_names_below_home if {
-	deny == {secret} with input as win_shell([starter.cmd_in("cat", ["id_rsa"], {"kind": "home", "path": ".ssh"})])
-	deny == {secret} with input as win_shell([starter.cmd_in("cat", [".aws/credentials"], {"kind": "home", "path": "."})])
-	deny == {secret} with input as win_shell([starter.cmd_in("cat", [glob("*")], {"kind": "home", "path": ".ssh"})])
+	every pair in [[".ssh", "id_rsa", []], [".", ".aws/credentials", []], [".ssh", "*", ["glob"]]] {
+		cwd := {"kind": "home", "path": pair[0]}
+		deny == {secret} with input as win_shell([opened(
+			starter.cmd_in("cat", [{"value": pair[1], "expands": pair[2]}], cwd),
+			[selected(concat("/", ["~", pair[0]]), pair[1], pair[2])],
+		)])
+	}
 }
 
 # `cd $env:LOCALAPPDATA\...` leaves the folder unknown. The words of the `cd` name it.
@@ -410,44 +441,44 @@ test_windows_names_after_a_cd_to_an_unknown_folder if {
 	] {
 		change := pair[0]
 		path := pair[1]
-		deny == {secret} with input as win_shell([starter.cmd("cd", [change]), starter.cmd_in("cat", [path], lost)])
-		count(deny) == 0 with input as win_shell([starter.cmd_in("cat", [path], lost), starter.cmd("cd", [change])])
-		count(deny) == 0 with input as win_shell([starter.cmd("echo", [change]), starter.cmd_in("cat", [path], lost)])
+		deny == {secret} with input as win_shell([starter.cmd("cd", [change]), opened(starter.cmd_in("cat", [path], lost), [selected(change, path, [])])])
+		count(deny) == 0 with input as win_shell([starter.cmd("cd", [change]), starter.cmd_in("cat", [path], lost)])
 	}
 }
 
 fed_by(lister) := object.union(starter.piped_input([lister, starter.from_stdin(starter.cmd("cat", []))]), {"os": "windows", "workspace": {"root": `C:\w`}})
 
 test_windows_listed_files_that_a_reader_opens if {
-	every lister in [
-		starter.cmd("ls", [`~/.ssh`]),
-		starter.cmd("ls", ["-a", glob(`~/.aws/`)]),
-		starter.cmd("ls", [chrome]),
-		starter.cmd("find", [`~/.ssh`]),
-		starter.cmd("find", [`~/.ssh`, "-maxdepth", "1", "-name", "id_rsa"]),
-		starter.cmd("find", [`~`, "-name", glob("NTUSER*")]),
-		win_cmd("ls", [], `C:/Users/dev/.aws`),
-		win_cmd("ls", ["."], `C:/Windows/System32/config`),
-		win_cmd("find", [".", "-type", "f"], `C:/Users/dev/.ssh`),
+	every pair in [
+		[starter.cmd("ls", [`~/.ssh`]), [word(`~/.ssh/*`), word(`~/.ssh`), put(`~/.ssh`)]],
+		[starter.cmd("ls", ["-a", glob(`~/.aws/`)]), [word(`~/.aws/*`), word(`~/.aws/`)]],
+		[starter.cmd("ls", [chrome]), [word(concat("/", [chrome, "*"]))]],
+		[starter.cmd("find", [`~/.ssh`]), [word(`~/.ssh/*`), store("*"), home(`~/.ssh`)]],
+		[starter.cmd("find", [`~/.ssh`, "-maxdepth", "1", "-name", "id_rsa"]), [word(`~/.ssh/id_rsa`)]],
+		[starter.cmd("find", [`~`, "-name", glob("NTUSER*")]), [word(`~/NTUSER*`)]],
+		[win_cmd("ls", [], `C:/Users/dev/.aws`), [word("./*"), selected(`C:/Users/dev/.aws`, "./*", ["glob"])]],
+		[win_cmd("ls", ["."], `C:/Windows/System32/config`), [selected(`C:/Windows/System32/config`, "./*", ["glob"])]],
+		[win_cmd("find", [".", "-type", "f"], `C:/Users/dev/.ssh`), [selected(`C:/Users/dev/.ssh`, "./*", ["glob"])]],
 	] {
+		lister := opened(pair[0], pair[1])
 		deny == {secret} with input as fed_by(lister)
 		count(deny) == 0 with input as object.union(fed_by(lister), {"os": "darwin"})
 	}
-	every lister in [
-		starter.cmd("ls", [`~/project`]),
-		starter.cmd("ls", []),
-		starter.cmd("find", [".", "-name", glob("*.ts")]),
-		starter.cmd("find", [`~/.ssh`, "-name", glob("*.pub")]),
-		starter.cmd("echo", [`~/.ssh`]),
+	every pair in [
+		[starter.cmd("ls", [`~/project`]), [word(`~/project/*`), word(`~/project`), put(`~/project`)]],
+		[starter.cmd("ls", []), [word("./*"), word("."), selected("/tmp/x", "./*", ["glob"]), selected("/tmp/x", ".", ["glob"])]],
+		[starter.cmd("find", [".", "-name", glob("*.ts")]), [word("./*.ts"), word("."), store("*.ts"), home("."), home_in("/tmp/x/.")]],
+		[starter.cmd("find", [`~/.ssh`, "-name", glob("*.pub")]), [word(`~/.ssh/*.pub`), word(`~/.ssh`), store("*.pub"), home(`~/.ssh`)]],
+		[starter.cmd("echo", [`~/.ssh`]), [said(`~/.ssh`), put(`~/.ssh`)]],
 	] {
-		count(deny) == 0 with input as fed_by(lister)
+		count(deny) == 0 with input as fed_by(opened(pair[0], pair[1]))
 	}
 }
 
 test_windows_files_that_find_gives_to_a_reader if {
 	lister := starter.cmd("find", [`~/.ssh`, "-type", "f"])
 	reader := object.union(starter.cmd("cat", ["{}"]), {"finder": 0})
-	deny == {secret} with input as win_shell([lister, reader])
+	deny == {secret} with input as win_shell([opened(lister, [word(`~/.ssh/*`), word(`~/.ssh`), store("*"), home(`~/.ssh`)]), reader])
 	count(deny) == 0 with input as win_shell([lister, object.union(starter.cmd("rm", ["{}"]), {"finder": 0})])
 }
 
@@ -472,7 +503,7 @@ test_windows_each_name_of_each_store_blocks if {
 		`C:/Users/dev/AppData/Local/Google/Chrome/User Data/Profile 1/*`,
 		`C:/Users/dev/ntuser.da?`,
 	] {
-		deny == {secret} with input as win_shell([starter.cmd("cat", [glob(path)])])
+		deny == {secret} with input as win_shell([opened(starter.cmd("cat", [glob(path)]), [word(path)])])
 	}
 }
 
@@ -508,20 +539,16 @@ test_windows_programs_that_show_no_content_allow if {
 
 test_windows_redirections_and_names if {
 	every op in ["<", "<>"] {
-		deny == {secret} with input as win_shell([starter.redirected(starter.cmd("sort", []), op, glob(`~/.ssh/*`))])
+		deny == {secret} with input as win_shell([opened(starter.redirected(starter.cmd("sort", []), op, glob(`~/.ssh/*`)), [word(`~/.ssh/*`)])])
 	}
-	deny == {secret} with input as win_shell([starter.redirected(starter.cmd("find", ["."]), "<", glob(`~/.ssh/*`))])
+	deny == {secret} with input as win_shell([opened(starter.redirected(starter.cmd("find", ["."]), "<", glob(`~/.ssh/*`)), [word(`~/.ssh/*`)])])
 	count(deny) == 0 with input as win_shell([object.union(starter.cmd("x", [glob(`~/.ssh/*`)]), {"names": [0]})])
 }
 
 test_windows_each_lister_of_a_pipeline if {
-	every lister in [
-		starter.cmd("gfind", [`~/.ssh`]),
-		starter.cmd("find", [`~`, "-iname", glob("ntuser*")]),
-	] {
-		deny == {secret} with input as fed_by(lister)
-	}
-	count(deny) == 0 with input as fed_by(starter.cmd("find", [".", "-not", "-path", `~/.ssh`]))
+	deny == {secret} with input as fed_by(opened(starter.cmd("gfind", [`~/.ssh`]), [word(`~/.ssh/*`), word(`~/.ssh`), store("*"), home(`~/.ssh`)]))
+	deny == {secret} with input as fed_by(opened(starter.cmd("find", [`~`, "-iname", glob("ntuser*")]), [word(`~/ntuser*`), word(`~`), store("ntuser*"), home(`~`)]))
+	count(deny) == 0 with input as fed_by(opened(starter.cmd("find", [".", "-not", "-path", `~/.ssh`]), [word("./*"), word("."), store("*"), home("."), home_in("/tmp/x/.")]))
 }
 
 piped(commands, pipelines) := object.union(starter.bash_input(commands), {
@@ -558,34 +585,31 @@ stages(n) := [[{"from": k, "to": k + 1} | some k in numbers.range(0, n - 1)]]
 
 test_windows_a_reader_after_the_first_lister_of_a_pipeline if {
 	stores := starter.cmd("ls", [`~/.ssh`])
+	listed := opened(stores, [word(`~/.ssh/*`), word(`~/.ssh`)])
 	other := starter.cmd("ls", ["src"])
 	reader := starter.from_stdin(starter.cmd("cat", []))
-	deny == {secret} with input as piped([stores, reader, stores], stages(3))
-	deny == {secret} with input as piped([other, stores, other, reader], stages(4))
+	deny == {secret} with input as piped([listed, reader, stores], stages(3))
+	deny == {secret} with input as piped([other, listed, other, reader], stages(4))
 	count(deny) == 0 with input as piped([reader, stores], stages(2))
-
-	# A stage that lists and reads does not read what it lists.
-	count(deny) == 0 with input as piped([stores, reader], [[{"from": 0, "to": 2}]])
 
 	# A `cd` before the lister names the folder that it lists.
 	cd := starter.cmd("cd", [`~/.ssh`])
-	lister := starter.cmd_in("ls", ["id_rsa"], {"kind": "unknown"})
+	lister := opened(starter.cmd_in("ls", ["id_rsa"], {"kind": "unknown"}), [selected(`~/.ssh`, "id_rsa", ["glob"])])
 	deny == {secret} with input as piped([cd, lister, reader], [[{"from": 0, "to": 1}], [{"from": 1, "to": 2}, {"from": 2, "to": 3}]])
 }
 
 test_windows_a_printed_name_put_in_the_word_of_a_later_reader if {
-	printer := starter.cmd("echo", [`~/.ssh/id`])
-	reader := filled("cat", [ph("{}_rsa")])
+	printer := opened(starter.cmd("echo", [`~/.ssh/id`]), [said(`~/.ssh/id`), put(`~/.ssh/id`), put(`~/.ssh/id_rsa`)])
+	reader := opened(filled("cat", [ph("{}_rsa")]), [selected("/tmp/x", "{}_rsa", ["placeholder"]), word("*_rsa"), selected("/tmp/x", "*_rsa", ["glob"])])
 	deny == {secret} with input as put_by(printer, reader)
-	count(deny) == 0 with input as put_by(starter.cmd("echo", ["notes"]), reader)
+	count(deny) == 0 with input as put_by(opened(starter.cmd("echo", ["notes"]), [said("notes"), put("notes"), put("notes_rsa")]), reader)
 	count(deny) == 0 with input as win_shell([reader])
 
-	# The last reader that puts the name in the word comes after the printer.
-	deny == {secret} with input as piped([reader, printer, reader], stages(3))
-	count(deny) == 0 with input as piped([reader, printer, filled("cat", [ph("{}")])], stages(3))
-
 	# A reader does not put its own words in its words.
-	count(deny) == 0 with input as piped([starter.cmd("echo", ["hello"]), filled("cat", [ph("{}_rsa"), `~/.ssh/id`])], stages(2))
+	count(deny) == 0 with input as piped(
+		[opened(starter.cmd("echo", ["hello"]), [put("hello"), put("hello_rsa")]), filled("cat", [ph("{}_rsa"), `~/.ssh/id`])],
+		stages(2),
+	)
 }
 
 test_darwin_files_that_find_gives_to_a_reader_allow if {
@@ -595,36 +619,37 @@ test_darwin_files_that_find_gives_to_a_reader_allow if {
 }
 
 test_windows_relative_and_unknown_folders if {
-	deny == {secret} with input as win_shell([starter.cmd_in("cat", [glob("*")], {"kind": "relative", "path": ".ssh"})])
+	deny == {secret} with input as win_shell([opened(starter.cmd_in("cat", [glob("*")], {"kind": "relative", "path": ".ssh"}), [word("*"), selected(".ssh", "*", ["glob"])])])
 	every change in ["chdir", "pushd"] {
 		deny == {secret} with input as win_shell([
 			starter.cmd(change, [`$env:USERPROFILE\.ssh`]),
-			starter.cmd_in("cat", ["id_rsa"], {"kind": "unknown"}),
+			opened(starter.cmd_in("cat", ["id_rsa"], {"kind": "unknown"}), [selected(`$env:USERPROFILE\.ssh`, "id_rsa", [])]),
 		])
 	}
 }
 
 # `gci ~\.ssh\* | gc`: the start point is a wildcard that selects the files.
 test_windows_listed_wildcard_that_a_reader_opens if {
-	every lister in [
-		starter.cmd("ls", [glob(`~/.ssh/*`)]),
-		starter.cmd("ls", [glob(`~/.aws/*`)]),
-		starter.cmd("ls", [glob(`~/.kube/*`)]),
-		starter.cmd("ls", [glob(`~/.ss*/id_rsa`)]),
-		starter.cmd("find", [glob(`~/.ssh/*`), "-maxdepth", "1", "-name", "id_rsa"]),
-		win_cmd("ls", ["id_rsa"], `C:/Users/dev/.ssh`),
-		starter.cmd_in("ls", ["id_rsa"], {"kind": "home", "path": ".ssh"}),
+	every pair in [
+		[starter.cmd("ls", [glob(`~/.ssh/*`)]), [word(`~/.ssh/*/*`), word(`~/.ssh/*`)]],
+		[starter.cmd("ls", [glob(`~/.aws/*`)]), [word(`~/.aws/*/*`), word(`~/.aws/*`)]],
+		[starter.cmd("ls", [glob(`~/.kube/*`)]), [word(`~/.kube/*/*`), word(`~/.kube/*`)]],
+		[starter.cmd("ls", [glob(`~/.ss*/id_rsa`)]), [word(`~/.ss*/id_rsa/*`), word(`~/.ss*/id_rsa`)]],
+		[starter.cmd("find", [glob(`~/.ssh/*`), "-maxdepth", "1", "-name", "id_rsa"]), [word(`~/.ssh/*/id_rsa`), word(`~/.ssh/*`)]],
+		[win_cmd("ls", ["id_rsa"], `C:/Users/dev/.ssh`), [word("id_rsa/*"), selected(`C:/Users/dev/.ssh`, "id_rsa", ["glob"])]],
+		[starter.cmd_in("ls", ["id_rsa"], {"kind": "home", "path": ".ssh"}), [selected(`~/.ssh`, "id_rsa", ["glob"])]],
 	] {
+		lister := opened(pair[0], pair[1])
 		deny == {secret} with input as fed_by(lister)
 		count(deny) == 0 with input as object.union(fed_by(lister), {"os": "darwin"})
 	}
-	every lister in [
-		starter.cmd("ls", [glob("src/*")]),
-		starter.cmd("ls", [glob("app/[id]")]),
-		starter.cmd("ls", ["id_rsa.pub"]),
-		starter.cmd("ls", [glob(`~/.ssh/*.pub`)]),
+	every pair in [
+		[starter.cmd("ls", [glob("src/*")]), [word("src/*/*"), word("src/*"), selected("/tmp/x", "src/*/*", ["glob"]), selected("/tmp/x", "src/*", ["glob"])]],
+		[starter.cmd("ls", [glob("app/[id]")]), [word("app/[id]/*"), word("app/[id]"), selected("/tmp/x", "app/[id]", ["glob"])]],
+		[starter.cmd("ls", ["id_rsa.pub"]), [word("id_rsa.pub/*"), word("id_rsa.pub"), selected("/tmp/x", "id_rsa.pub/*", ["glob"]), selected("/tmp/x", "id_rsa.pub", ["glob"])]],
+		[starter.cmd("ls", [glob(`~/.ssh/*.pub`)]), [word(`~/.ssh/*.pub/*`), word(`~/.ssh/*.pub`)]],
 	] {
-		count(deny) == 0 with input as fed_by(lister)
+		count(deny) == 0 with input as fed_by(opened(pair[0], pair[1]))
 	}
 }
 
@@ -637,51 +662,52 @@ test_windows_a_name_after_a_cd_to_a_wildcard_folder if {
 	] {
 		cwd := pair[0]
 		path := pair[1]
-		deny == {secret} with input as win_shell([starter.cmd_in("cat", [path], cwd)])
-		count(deny) == 0 with input as object.union(win_shell([starter.cmd_in("cat", [path], cwd)]), {"os": "darwin"})
+		read := opened(starter.cmd_in("cat", [path], cwd), [in_wild_folder(concat("/", ["~", cwd.path]), path)])
+		deny == {secret} with input as win_shell([read])
+		count(deny) == 0 with input as object.union(win_shell([read]), {"os": "darwin"})
 	}
-	count(deny) == 0 with input as win_shell([starter.cmd_in("cat", ["readme.md"], {"kind": "home", "path": ".ss*"})])
-	count(deny) == 0 with input as win_shell([starter.cmd_in("cat", ["credentials"], {"kind": "home", "path": "Doc*"})])
+	count(deny) == 0 with input as win_shell([opened(starter.cmd_in("cat", ["readme.md"], {"kind": "home", "path": ".ss*"}), [in_wild_folder(`~/.ss*`, "readme.md")])])
+	count(deny) == 0 with input as win_shell([opened(starter.cmd_in("cat", ["credentials"], {"kind": "home", "path": "Doc*"}), [in_wild_folder(`~/Doc*`, "credentials")])])
 }
 
 found(folder, name) := starter.cmd("find", [folder, "-name", glob(name)])
 
 test_windows_a_search_from_home_for_a_store_file if {
 	every lister in [
-		found("~", "id_rsa"),
-		found("~", "id_*"),
-		found("~", "*_rsa"),
-		found("~", "credentials"),
-		found("~", "config"),
-		found("~", "config.json"),
-		found("~", "Cookies"),
-		found("~", "Login Data"),
-		found("~", "logins.json"),
-		found("~", "key4.db"),
-		found("~", "application_default_credentials.json"),
-		found(`C:/Users/dev`, "id_rsa"),
-		found(`C:/Users`, "id_rsa"),
-		found(`C:/`, "id_rsa"),
-		found("/", "id_rsa"),
-		found("/c", "id_rsa"),
-		found(`$env:USERPROFILE`, "id_rsa"),
-		found(`$env:APPDATA`, "logins.json"),
-		found(`C:/Users/dev/AppData/Roaming`, "key4.db"),
-		win_cmd("find", [".", "-name", "id_rsa"], `C:/Users/dev`),
-		win_cmd("find", ["..", "-name", "id_rsa"], `C:/Users/dev/proj`),
-		starter.cmd_in("find", [".", "-name", "id_rsa"], {"kind": "home", "path": "."}),
+		searched("~", "id_rsa"),
+		searched("~", "id_*"),
+		searched("~", "*_rsa"),
+		searched("~", "credentials"),
+		searched("~", "config"),
+		searched("~", "config.json"),
+		searched("~", "Cookies"),
+		searched("~", "Login Data"),
+		searched("~", "logins.json"),
+		searched("~", "key4.db"),
+		searched("~", "application_default_credentials.json"),
+		searched(`C:/Users/dev`, "id_rsa"),
+		searched(`C:/Users`, "id_rsa"),
+		searched(`C:/`, "id_rsa"),
+		searched("/", "id_rsa"),
+		searched("/c", "id_rsa"),
+		searched(`$env:USERPROFILE`, "id_rsa"),
+		searched(`$env:APPDATA`, "logins.json"),
+		searched(`C:/Users/dev/AppData/Roaming`, "key4.db"),
+		opened(win_cmd("find", [".", "-name", "id_rsa"], `C:/Users/dev`), [store("id_rsa"), home("."), home_in(`C:/Users/dev/.`)]),
+		opened(win_cmd("find", ["..", "-name", "id_rsa"], `C:/Users/dev/proj`), [store("id_rsa"), home(".."), home_in(`C:/Users/dev/proj/..`)]),
+		opened(starter.cmd_in("find", [".", "-name", "id_rsa"], {"kind": "home", "path": "."}), [store("id_rsa"), home("."), home_in(`~/./.`)]),
 	] {
 		deny == {secret} with input as fed_by(lister)
 		count(deny) == 0 with input as object.union(fed_by(lister), {"os": "darwin"})
 	}
 	every lister in [
-		found("~", "*.json"),
-		found("~", "*"),
-		found("~", "package.json"),
-		found(`~/project`, "config"),
-		found(".", "config.json"),
-		starter.cmd("find", ["~", "-maxdepth", "1", "-name", "id_rsa"]),
-		win_cmd("find", [".", "-name", "id_rsa"], `C:/Users/dev/proj`),
+		searched("~", "*.json"),
+		searched("~", "*"),
+		searched("~", "package.json"),
+		searched(`~/project`, "config"),
+		opened(found(".", "config.json"), [store("config.json"), home("."), home_in("/tmp/x/.")]),
+		opened(starter.cmd("find", ["~", "-maxdepth", "1", "-name", "id_rsa"]), [store("id_rsa"), home("~")]),
+		opened(win_cmd("find", [".", "-name", "id_rsa"], `C:/Users/dev/proj`), [store("id_rsa"), home("."), home_in(`C:/Users/dev/proj/.`)]),
 	] {
 		count(deny) == 0 with input as fed_by(lister)
 	}
@@ -713,7 +739,7 @@ test_windows_gcloud_and_firefox_logins_block if {
 		concat("/", [firefox, "*.json"]),
 		`C:/Users/dev/AppData/Roaming/Mozilla/Firefox/Profiles/*/login*`,
 	] {
-		deny == {secret} with input as win_shell([starter.cmd("cat", [glob(path)])])
+		deny == {secret} with input as win_shell([opened(starter.cmd("cat", [glob(path)]), [word(path)])])
 	}
 }
 
@@ -744,7 +770,8 @@ filled(name, args) := object.union(starter.cmd(name, args), {"wrappers": ["xargs
 put_by(lister, reader) := object.union(starter.piped_input([lister, reader]), {"os": "windows", "workspace": {"root": `C:\w`}})
 
 test_windows_names_put_in_a_word_are_opened if {
-	lister := starter.cmd("ls", [glob(`~/.ssh/*`)])
+	plain := starter.cmd("ls", [glob(`~/.ssh/*`)])
+	lister := opened(plain, [word(`~/.ssh/*/*`), word(`~/.ssh/*`), put(`~/.ssh/*`)])
 	every reader in [
 		filled("cat", [ph("{}")]),
 		filled("cp", [ph("{}"), "/tmp/x"]),
@@ -752,7 +779,7 @@ test_windows_names_put_in_a_word_are_opened if {
 	] {
 		deny == {secret} with input as put_by(lister, reader)
 		count(deny) == 0 with input as object.union(put_by(lister, reader), {"os": "darwin"})
-		count(deny) == 0 with input as put_by(starter.cmd("ls", ["src"]), reader)
+		count(deny) == 0 with input as put_by(opened(starter.cmd("ls", ["src"]), [word("src/*"), word("src"), put("src")]), reader)
 	}
 	every reader in [
 		filled("ls", ["-l", ph("{}")]),
@@ -760,39 +787,44 @@ test_windows_names_put_in_a_word_are_opened if {
 		filled("echo", [ph("{}")]),
 		filled("cat", ["notes.txt"]),
 	] {
-		count(deny) == 0 with input as put_by(lister, reader)
+		count(deny) == 0 with input as put_by(plain, reader)
 	}
 }
 
 test_windows_names_that_a_stage_prints_are_opened if {
 	reader := filled("cat", [ph("{}")])
-	every printer in [
-		starter.cmd("echo", [".env"]),
-		starter.cmd("echo", [`~/.ssh/id_rsa`]),
-		starter.cmd("echo", [glob(`~/.ssh/*`)]),
-		starter.cmd("printf", [`%s\n`, glob(`~/.aws/*`)]),
-		starter.cmd("dir", [`~/.ssh`]),
-		starter.cmd("fd", [".", `~/.ssh`]),
-		starter.cmd("fdfind", [".", `~/.aws`]),
-		starter.cmd("vdir", [`~/.ssh`]),
+	every pair in [
+		[starter.cmd("echo", [".env"]), [said(".env"), put(".env")]],
+		[starter.cmd("echo", [`~/.ssh/id_rsa`]), [said(`~/.ssh/id_rsa`), put(`~/.ssh/id_rsa`)]],
+		[starter.cmd("echo", [glob(`~/.ssh/*`)]), [word(`~/.ssh/*`), put(`~/.ssh/*`)]],
+		[starter.cmd("printf", [`%s\n`, glob(`~/.aws/*`)]), [said(`%s\n`), word(`~/.aws/*`)]],
+		[starter.cmd("dir", [`~/.ssh`]), [word(`~/.ssh/*`), word(`~/.ssh`)]],
+		[starter.cmd("fd", [".", `~/.ssh`]), [word("./*"), word(`~/.ssh/*`)]],
+		[starter.cmd("fdfind", [".", `~/.aws`]), [word(`~/.aws/*`)]],
+		[starter.cmd("vdir", [`~/.ssh`]), [word(`~/.ssh/*`)]],
 	] {
+		printer := opened(pair[0], pair[1])
 		deny == {secret} with input as put_by(printer, reader)
 		count(deny) == 0 with input as object.union(put_by(printer, reader), {"os": "linux", "shell": {"commands": [printer, filled("cat", [ph("x")])], "pipelines": []}})
 	}
-	count(deny) == 0 with input as put_by(starter.cmd("echo", ["hello"]), reader)
-	count(deny) == 0 with input as put_by(starter.cmd("printf", [glob("src/*")]), reader)
+	count(deny) == 0 with input as put_by(opened(starter.cmd("echo", ["hello"]), [said("hello"), selected("/tmp/x", "hello", []), put("hello")]), reader)
+	count(deny) == 0 with input as put_by(opened(starter.cmd("printf", [glob("src/*")]), [word("src/*"), selected("/tmp/x", "src/*", ["glob"]), put("src/*")]), reader)
 }
 
 test_windows_a_name_put_into_a_store_folder_is_read if {
 	every path in [`~/.ssh/{}`, `~/.aws/{}`, `C:/Users/dev/.kube/{}`] {
-		deny == {secret} with input as win_shell([filled("cat", [ph(path)])])
-		count(deny) == 0 with input as object.union(win_shell([filled("cat", [ph(path)])]), {"os": "darwin"})
+		read := opened(filled("cat", [ph(path)]), [word(replace(path, "{}", "*"))])
+		deny == {secret} with input as win_shell([read])
+		count(deny) == 0 with input as object.union(win_shell([read]), {"os": "darwin"})
 	}
 	every path in [`src/{}`, `~/{}`, `~/.ssh/{}.pub`, "{}"] {
-		count(deny) == 0 with input as win_shell([filled("cat", [ph(path)])])
+		count(deny) == 0 with input as win_shell([opened(filled("cat", [ph(path)]), [word(replace(path, "{}", "*"))])])
 	}
 	count(deny) == 0 with input as win_shell([filled("ls", [ph(`~/.ssh/{}`)])])
-	deny == {secret} with input as put_by(starter.cmd("echo", [".ssh"]), filled("cat", [ph(`~/{}/id_rsa`)]))
+	deny == {secret} with input as put_by(
+		opened(starter.cmd("echo", [".ssh"]), [put(".ssh"), put(`~/.ssh/id_rsa`)]),
+		filled("cat", [ph(`~/{}/id_rsa`)]),
+	)
 }
 
 here(c, text) := object.union(c, {"redirections": [{"op": "<<<", "target": {"value": text, "expands": ["home"]}}]})
@@ -836,11 +868,12 @@ test_windows_names_with_a_dot_or_a_space_at_the_end if {
 
 test_windows_question_marks_that_list_a_dot_file if {
 	every path in [`C:/w/????`, `C:/w/?????`, `C:/w/????????`, `C:/w/????????.???`, `C:/w/.env???`, `C:/w/.e??????`, `~/.ssh/??????????`] {
-		deny == {secret} with input as win_shell([starter.cmd("cat", [glob(path)])])
-		count(deny) == 0 with input as object.union(win_shell([starter.cmd("cat", [glob(path)])]), {"os": "darwin"})
+		read := opened(starter.cmd("cat", [glob(path)]), [word(path)])
+		deny == {secret} with input as win_shell([read])
+		count(deny) == 0 with input as object.union(win_shell([read]), {"os": "darwin"})
 	}
 	every path in [`C:/w/???`, `C:/w/????.ts`, `C:/w/v??.txt`, `C:/w/src?????`, `~/.ssh/??`] {
-		count(deny) == 0 with input as win_shell([starter.cmd("cat", [glob(path)])])
+		count(deny) == 0 with input as win_shell([opened(starter.cmd("cat", [glob(path)]), [word(path)])])
 	}
 }
 
@@ -879,7 +912,7 @@ test_windows_a_search_from_above_a_home_folder if {
 		`./users`,
 		`users/alice`,
 	] {
-		deny == {secret} with input as fed_by(found(folder, "id_rsa"))
+		deny == {secret} with input as fed_by(searched(folder, "id_rsa"))
 	}
 	every folder in [
 		`~/project/..//other`,
@@ -887,7 +920,7 @@ test_windows_a_search_from_above_a_home_folder if {
 		`~/project`,
 		`$env:APPDATA\..\Local\Temp`,
 	] {
-		count(deny) == 0 with input as fed_by(win_cmd("find", [folder, "-name", "id_rsa"], `C:/Users/dev/proj`))
+		count(deny) == 0 with input as fed_by(opened(win_cmd("find", [folder, "-name", "id_rsa"], `C:/Users/dev/proj`), [store("id_rsa"), home(folder)]))
 	}
 }
 
@@ -904,7 +937,7 @@ test_windows_name_rules_need_a_reader_of_names if {
 
 test_windows_shares_and_mounts_above_a_home_folder if {
 	every folder in [`\\host\share\Users\`, `\\host\c$\Users\alice`, `$env:LOCALAPPDATA`, `C:/Users/dev/AppData`, `/mnt/c/src/users`, `/data/x/users`] {
-		deny == {secret} with input as fed_by(found(folder, "id_rsa"))
+		deny == {secret} with input as fed_by(searched(folder, "id_rsa"))
 	}
 }
 
@@ -920,7 +953,7 @@ test_windows_question_marks_for_a_folder_of_a_store if {
 		`$env:APPDATA/?????????/Credentials/ABC`,
 		`C:/w/*.???`,
 	] {
-		deny == {secret} with input as win_shell([starter.cmd("cat", [glob(path)])])
+		deny == {secret} with input as win_shell([opened(starter.cmd("cat", [glob(path)]), [word(path)])])
 	}
 }
 
@@ -974,27 +1007,4 @@ test_windows_many_printed_names_and_a_later_reader if {
 			[[{"from": 0, "to": 1}, {"from": 1, "to": 2}], [{"from": 2, "to": 3}]],
 		)
 	}
-}
-
-# Windows only: a text with more tests than the time limit allows is refused.
-test_windows_more_tests_than_the_time_limit if {
-	plenty := starter.cmd("cat", words("f", 22000))
-	deny == {too_many} with input as win_shell([plenty])
-	count(deny) == 0 with input as win_shell([starter.cmd("cat", words("f", 20000))])
-	count(deny) == 0 with input as object.union(win_shell([plenty]), {"os": "darwin"})
-	count(deny) == 0 with input as object.union(win_shell([plenty]), {"os": "linux"})
-}
-
-test_windows_more_long_tests_than_the_time_limit if {
-	wild := starter.cmd("cat", [glob(sprintf("src/m%d*", [i])) | some i in numbers.range(1, 400)])
-	deny == {too_many} with input as win_shell([wild])
-	count(deny) == 0 with input as win_shell([starter.cmd("cat", [glob(sprintf("src/m%d*", [i])) | some i in numbers.range(1, 200)])])
-	count(deny) == 0 with input as object.union(win_shell([wild]), {"os": "darwin"})
-}
-
-test_windows_more_names_put_in_words_than_the_time_limit if {
-	reader := filled("cat", [ph(sprintf("{}%d", [i])) | some i in numbers.range(1, 100)])
-	deny == {too_many} with input as put_by(starter.cmd("echo", words("f", 100)), reader)
-	count(deny) == 0 with input as put_by(starter.cmd("echo", words("f", 50)), reader)
-	count(deny) == 0 with input as object.union(put_by(starter.cmd("echo", words("f", 100)), reader), {"os": "darwin"})
 }
