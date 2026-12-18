@@ -929,3 +929,72 @@ test_question_mark_is_one_character_off_windows if {
 		count(deny) == 0 with input as object.union(starter.bash_input([starter.cmd("cat", [glob(path)])]), {"os": "linux"})
 	}
 }
+
+# `path_parts` drops empty parts and parts `.`, so these name the same files.
+test_names_with_doubled_slashes_and_dot_parts if {
+	every path in [
+		"/Users/a/.ssh//id_rsa",
+		"/Users/a/.ssh/./id_rsa",
+		"/Users/a/.ssh/.//./id_ed25519",
+		"/Users/a/.aws//credentials",
+		"/Users/a/.aws/./credentials",
+		"/Users/a/.kube/./config",
+		"/Users/a/.docker//config.json",
+		"/Users/a/.config/./gcloud/credentials.db",
+	] {
+		deny == {secret} with input as starter.file_input("Read", path)
+		deny == {secret} with input as object.union(starter.file_input("Read", path), {"os": "windows"})
+		deny == {secret} with input as win_shell([starter.cmd("cat", [replace(path, "/", `\`)])])
+	}
+	every path in [
+		"/Users/a/.ssh/../id_rsa",
+		"/Users/a/.ssh/x/id_rsa",
+		"/Users/a/.ssh//id_rsa.pub",
+		"/Users/a/.aws/x/credentials",
+		"/Users/a/.kube/x/config",
+		"/Users/a/.config/x/gcloud",
+		"/Users/a/x.ssh/id_rsa",
+	] {
+		count(deny) == 0 with input as starter.file_input("Read", path)
+		count(deny) == 0 with input as object.union(starter.file_input("Read", path), {"os": "windows"})
+	}
+}
+
+words(prefix, n) := [sprintf("%s%d", [prefix, i]) | some i in numbers.range(1, n)]
+
+# Many printed names before a reader do not hide a secret that a later command reads.
+test_windows_many_printed_names_and_a_later_reader if {
+	every n in [128, 2000] {
+		deny == {secret} with input as piped(
+			[starter.cmd("printf", array.concat([`%s\n`], words("f", n))), filled("cat", [ph("{}")]), starter.cmd("cat", [`~/.ssh/id_rsa`])],
+			[[{"from": 0, "to": 1}, {"from": 1, "to": 2}], [{"from": 2, "to": 3}]],
+		)
+		count(deny) == 0 with input as piped(
+			[starter.cmd("printf", array.concat([`%s\n`], words("f", n))), filled("cat", [ph("{}")]), starter.cmd("cat", ["notes.txt"])],
+			[[{"from": 0, "to": 1}, {"from": 1, "to": 2}], [{"from": 2, "to": 3}]],
+		)
+	}
+}
+
+# Windows only: a text with more tests than the time limit allows is refused.
+test_windows_more_tests_than_the_time_limit if {
+	plenty := starter.cmd("cat", words("f", 22000))
+	deny == {too_many} with input as win_shell([plenty])
+	count(deny) == 0 with input as win_shell([starter.cmd("cat", words("f", 20000))])
+	count(deny) == 0 with input as object.union(win_shell([plenty]), {"os": "darwin"})
+	count(deny) == 0 with input as object.union(win_shell([plenty]), {"os": "linux"})
+}
+
+test_windows_more_long_tests_than_the_time_limit if {
+	wild := starter.cmd("cat", [glob(sprintf("src/m%d*", [i])) | some i in numbers.range(1, 400)])
+	deny == {too_many} with input as win_shell([wild])
+	count(deny) == 0 with input as win_shell([starter.cmd("cat", [glob(sprintf("src/m%d*", [i])) | some i in numbers.range(1, 200)])])
+	count(deny) == 0 with input as object.union(win_shell([wild]), {"os": "darwin"})
+}
+
+test_windows_more_names_put_in_words_than_the_time_limit if {
+	reader := filled("cat", [ph(sprintf("{}%d", [i])) | some i in numbers.range(1, 100)])
+	deny == {too_many} with input as put_by(starter.cmd("echo", words("f", 100)), reader)
+	count(deny) == 0 with input as put_by(starter.cmd("echo", words("f", 50)), reader)
+	count(deny) == 0 with input as object.union(put_by(starter.cmd("echo", words("f", 100)), reader), {"os": "darwin"})
+}
