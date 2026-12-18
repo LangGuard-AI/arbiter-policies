@@ -117,6 +117,19 @@ test_xargs_rm_asks_and_blocks_on_a_path_an_earlier_stage_names if {
 	ask == set() with input as starter.piped_input([starter.cmd("ls", []), starter.from_stdin(rm(["-f"]))])
 }
 
+# A stage is judged by the stages after it: a path outside the workspace only
+# blocks when a later stage removes recursively, a home path when any later
+# stage deletes.
+test_each_earlier_stage_is_judged_by_the_deleting_stages_after_it if {
+	rf := starter.from_stdin(rm(["-rf"]))
+	plain := starter.from_stdin(rm([]))
+	outside := hit("rm -rf on a path outside the workspace")
+	deny == {outside} with input as starter.piped_input([starter.cmd("printf", ["/srv/app/y"]), rf, starter.cmd("printf", ["/srv/app/z"]), plain])
+	deny == {outside, hit_home} with input as starter.piped_input([starter.cmd("printf", ["/srv/app/y"]), rf, starter.cmd("echo", [starter.home("~")]), plain])
+	deny == set() with input as starter.piped_input([starter.cmd("printf", ["/srv/app/y"]), plain])
+	deny == set() with input as starter.piped_input([rf, starter.cmd("printf", ["/srv/app/y"])])
+}
+
 test_find_delete_is_judged_by_its_start_paths if {
 	denied([starter.cmd("find", [starter.home("~"), "-name", "x", "-delete"])]) == {hit_home}
 	denied([starter.cmd("find", ["/etc", "/srv/app/y", "-delete"])]) == {hit("rm -rf on a system path"), hit("rm -rf on a path outside the workspace")}
