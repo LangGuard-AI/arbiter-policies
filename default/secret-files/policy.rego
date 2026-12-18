@@ -268,34 +268,45 @@ takes_names(c) if {
 deny contains hit if {
 	starter.windows
 	some p in starter.shell_pipelines
-	some b, stage in p
+	first := min([b | some b, stage in p; lists_secret_in(stage)])
+	some stage in array.slice(p, first + 1, count(p))
 	some fed in starter.stage_commands(stage)
 	takes_names(fed)
 	not fed.name in opens_nothing
-	some earlier in array.slice(p, 0, b)
-	some k, c in starter.shell_commands
-	k >= earlier.from
-	k < earlier.to
-	lists_secret(k, c)
+}
+
+lists_secret_in(stage) if {
+	some i, c in starter.stage_commands(stage)
+	lists_secret(stage.from + i, c)
 }
 
 # `echo .env | xargs -I{} cat {}` opens the file that a stage before the reader prints.
 deny contains hit if {
 	starter.windows
 	some p in starter.shell_pipelines
+	feds := fed_in(p)
+	forms := {form | some read in feds; some form in read.forms}
+	printed := {replace(form, "{}", a.value) |
+		some form in forms
+		last := max([read.at | some read in feds; form in read.forms])
+		some earlier in array.slice(p, 0, last)
+		some c in starter.stage_commands(earlier)
+		some a in c.args
+	}
+	some name in printed
+	secret_path(name)
+}
+
+# The stage of each reader of a pipeline that takes names, and the forms that it puts the names in.
+fed_in(p) := [{"at": b, "forms": put_forms(fed)} |
 	some b, stage in p
 	some fed in starter.stage_commands(stage)
 	takes_names(fed)
 	not fed.name in opens_nothing
-	some earlier in array.slice(p, 0, b)
-	some c in starter.stage_commands(earlier)
-	some a in c.args
-	some printed in put_in(fed, a.value)
-	secret_path(printed)
-}
+]
 
 # The word itself, and each word of the reader with the word in the place of `{}`.
-put_in(c, value) := {value} | {replace(w.value, "{}", value) |
+put_forms(c) := {"{}"} | {w.value |
 	some w in c.args
 	"placeholder" in w.expands
 	contains(w.value, "{}")

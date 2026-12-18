@@ -554,6 +554,40 @@ test_windows_only_the_files_of_the_same_pipeline if {
 	)
 }
 
+stages(n) := [[{"from": k, "to": k + 1} | some k in numbers.range(0, n - 1)]]
+
+test_windows_a_reader_after_the_first_lister_of_a_pipeline if {
+	stores := starter.cmd("ls", [`~/.ssh`])
+	other := starter.cmd("ls", ["src"])
+	reader := starter.from_stdin(starter.cmd("cat", []))
+	deny == {secret} with input as piped([stores, reader, stores], stages(3))
+	deny == {secret} with input as piped([other, stores, other, reader], stages(4))
+	count(deny) == 0 with input as piped([reader, stores], stages(2))
+
+	# A stage that lists and reads does not read what it lists.
+	count(deny) == 0 with input as piped([stores, reader], [[{"from": 0, "to": 2}]])
+
+	# A `cd` before the lister names the folder that it lists.
+	cd := starter.cmd("cd", [`~/.ssh`])
+	lister := starter.cmd_in("ls", ["id_rsa"], {"kind": "unknown"})
+	deny == {secret} with input as piped([cd, lister, reader], [[{"from": 0, "to": 1}], [{"from": 1, "to": 2}, {"from": 2, "to": 3}]])
+}
+
+test_windows_a_printed_name_put_in_the_word_of_a_later_reader if {
+	printer := starter.cmd("echo", [`~/.ssh/id`])
+	reader := filled("cat", [ph("{}_rsa")])
+	deny == {secret} with input as put_by(printer, reader)
+	count(deny) == 0 with input as put_by(starter.cmd("echo", ["notes"]), reader)
+	count(deny) == 0 with input as win_shell([reader])
+
+	# The last reader that puts the name in the word comes after the printer.
+	deny == {secret} with input as piped([reader, printer, reader], stages(3))
+	count(deny) == 0 with input as piped([reader, printer, filled("cat", [ph("{}")])], stages(3))
+
+	# A reader does not put its own words in its words.
+	count(deny) == 0 with input as piped([starter.cmd("echo", ["hello"]), filled("cat", [ph("{}_rsa"), `~/.ssh/id`])], stages(2))
+}
+
 test_darwin_files_that_find_gives_to_a_reader_allow if {
 	lister := starter.cmd("find", [`~/.ssh`, "-type", "f"])
 	reader := object.union(starter.cmd("cat", ["{}"]), {"finder": 0})
