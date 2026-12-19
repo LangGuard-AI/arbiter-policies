@@ -1008,3 +1008,75 @@ test_windows_many_printed_names_and_a_later_reader if {
 		)
 	}
 }
+
+# Windows opens a file by its short name too.
+short_names := [
+	`C:\w\ENV~1`,
+	`ENV~1`,
+	`env~1.`,
+	`C:\w\ENV~1.LOC`,
+	`C:\w\ENV~12`,
+	`C:\w\EN5F3A~1`,
+	`C:\w\EN5F3A~1.PRO`,
+	`C:\Users\dev\NETRC~1`,
+	`C:\Users\dev\NPMRC~1`,
+	`C:\Users\dev\GIT-CR~1`,
+	`C:\Users\dev\.aws\CREDEN~1`,
+	`~/.aws/CREDEN~1`,
+	`C:\Users\dev\AWS~1\credentials`,
+	`C:\Users\dev\AWS~1\CREDEN~1`,
+	`~/SSH~1/ID_ED2~1`,
+	`~/.ssh/ID_ED2~1`,
+	`~/SSH~1/id_rsa`,
+	`~/SSH~1/ID_ECD~1`,
+	`~/SSH~1/ID1A2B~1`,
+	`C:\Users\dev\KUBE~1\config`,
+	`C:\Users\dev\DOCKER~1\CONFIG~1.JSO`,
+	`C:\Users\dev\CONFIG~1\gcloud\APPLIC~1.JSO`,
+	`C:\Users\dev\AppData\Roaming\MICROS~1\CREDEN~1\A1B2`,
+	`C:\Users\dev\AppData\Local\Google\Chrome\USERDA~1\Default\LOGIND~1`,
+]
+
+test_windows_short_names_block if {
+	every path in short_names {
+		deny == {secret} with input as win_read(path)
+		deny == {secret} with input as win_shell([starter.cmd("cat", [path])])
+	}
+}
+
+test_windows_short_names_of_other_files_allow if {
+	every path in [
+		`C:\w\README~1.MD`,
+		`C:\PROGRA~1\app\x.txt`,
+		`~/SSH~1/ID_RSA~1.PUB`,
+		`~/SSH~1/KNOWN_~1`,
+		`C:\w\ENV~1.EXA\x`,
+		`C:\w\SRC~1\env.ts`,
+		`C:\w\CON~1`,
+	] {
+		count(deny) == 0 with input as win_read(path)
+		count(deny) == 0 with input as win_shell([starter.cmd("cat", [path])])
+	}
+}
+
+# `.ssh/id_` is a key on each system, whatever follows it.
+test_short_names_are_ordinary_names_elsewhere if {
+	every path in [p | some p in short_names; not contains(p, ".ssh")] {
+		count(deny) == 0 with input as object.union(starter.file_input("Read", path), {"os": "linux"})
+		count(deny) == 0 with input as object.union(starter.file_input("Read", path), {"os": "darwin"})
+	}
+}
+
+test_windows_wildcards_below_a_short_name_block if {
+	every path in [`~/SSH~1/*`, `~/AWS~1/*`, `C:/Users/dev/SSH~1/id_*`] {
+		deny == {secret} with input as win_shell([opened(starter.cmd("cat", [glob(path)]), [word(path)])])
+		count(deny) == 0 with input as object.union(win_shell([opened(starter.cmd("cat", [glob(path)]), [word(path)])]), {"os": "darwin"})
+	}
+}
+
+# A path with more short names than can be read each way is refused.
+test_windows_many_short_names_block if {
+	path := concat("/", [p | some _ in numbers.range(1, 9); p := "SSH~1"])
+	deny == {secret} with input as win_read(path)
+	count(deny) == 0 with input as win_read(`C:\w\SSH~1\SSH~1\notes.txt`)
+}

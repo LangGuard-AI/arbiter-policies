@@ -285,11 +285,146 @@ direct contains hit if {
 	secret_path(p)
 }
 
+# Windows. A name that does not fit 8 characters and an extension of 3 also has a short
+# name, which opens the same file: `ENV~1` for `.env`, `CREDEN~1` for `credentials` and
+# `ENV~1.LOC` for `.env.local`. It is the first 6 characters of the name without its
+# first dots, its extension, dots or spaces, then `~` and a number, then the first 3
+# characters of the extension. After a few names with the same start it is the first 2
+# characters, 4 hex digits, `~` and a number. A path is read with each long name that
+# each of its short names can stand for.
+secret_slashed(s) if {
+	starter.windows
+	regex.match(`~[0-9]`, s)
+	short_secret(short_choices(windows_plain(s)))
+}
+
+selects_secret(path, w) if {
+	starter.windows
+	regex.match(`[*?\[]`, path)
+	regex.match(`~[0-9]`, path)
+	wildcard_word(w)
+	some q in long_paths(short_choices(slashes(path)))
+	secret_selector(starter.path_parts(q))
+}
+
+# The names that each part of `s` can stand for, the part itself among them.
+short_choices(s) := [sort(long_names(part)) | some part in split(s, "/")]
+
+short_secret(choices) if {
+	some q in long_paths(choices)
+	secret_name(q)
+}
+
+# A path with too many short names to read each way is refused.
+short_secret(choices) if not long_paths(choices)
+
+# Each path that `choices` can make, when a part has a long name. The choice of part `k`
+# for path `i` is digit `k` of `i` written with each part's count of names as its base.
+long_paths(choices) := {concat("/", [choices[k][floor(i / scales[k]) % n] |
+	some k, n in sizes
+]) |
+	some i in numbers.range(0, total - 1)
+} if {
+	sizes := [count(c) | some c in choices]
+	total := product(sizes)
+	total > 1
+	total <= 256
+	scales := [product(array.slice(sizes, 0, k)) | some k, _ in sizes]
+}
+
+long_paths(choices) := set() if {
+	every c in choices {
+		count(c) == 1
+	}
+}
+
+short_shape := `^([^~.]{1,6})~([0-9]+)(?:\.([^~.]{1,3}))?$`
+
+long_names(part) := (({part} | object.get(short_index, short_key(m), set())) | scanned_names(m)) | open_names(m) if {
+	m := regex.find_all_string_submatch_n(short_shape, part, 1)[0]
+}
+
+long_names(part) := {part} if not regex.match(short_shape, part)
+
+# With a number of one digit, the short name of each name of `short_forms` is its own
+# key, so one lookup finds them.
+short_key([_, stem, _, ext]) := concat("|", [stem, ext])
+
+short_index := {key: {name | some [name, b, e] in short_forms; first_key(b, e) == key} |
+	some [_, base, ext] in short_forms
+	key := first_key(base, ext)
+}
+
+first_key(base, ext) := concat("|", [substring(base, 0, 6), substring(ext, 0, 3)])
+
+# A longer number or the hash form is matched against each name.
+scanned_names(m) := {name | some [name, base, ext] in short_forms; short_name_of(base, ext, m)} if {
+	[_, stem, number, _] := m
+	scanned_shape(stem, number)
+} else := set()
+
+scanned_shape(_, number) if count(number) > 1
+
+scanned_shape(stem, _) if regex.match(`^..[0-9a-f]{4}$`, stem)
+
+short_name_of(base, ext, [_, stem, number, short_ext]) if {
+	short_ext == substring(ext, 0, 3)
+	short_start(base, stem, number)
+}
+
+short_start(base, stem, number) if {
+	startswith(base, stem)
+	count(stem) == min([count(base), 6, 7 - count(number)])
+}
+
+short_start(base, stem, _) if {
+	regex.match(`^..[0-9a-f]{4}$`, stem)
+	startswith(base, substring(stem, 0, 2))
+}
+
+# The names of secrets and of their folders that a short name can stand for, each with
+# the text before its extension, with no dots or spaces, and its extension.
+short_forms := {[name, base, ext] |
+	some name in short_named
+	t := trim_left(name, ".")
+	[base, ext] := halves(t)
+}
+
+halves(t) := [replace(t, " ", ""), ""] if not contains(t, ".")
+
+halves(t) := [replace(replace(substring(t, 0, i), ".", ""), " ", ""), substring(t, i + 1, -1)] if {
+	i := max(indexof_n(t, "."))
+}
+
+short_named := ((env_names | ssh_keys) | (gcloud_files | (browser_files | firefox_files))) | {
+	".ssh", ".aws", ".kube", ".docker", ".config", "credentials", "config", "config.json",
+	"gcloud", "legacy_credentials", "microsoft", "protect", "appdata", "roaming",
+	"ntuser.dat", "system32", "regback", "mozilla", "firefox", "user data",
+}
+
+# `.env.` with any extension, and a key of `ssh` with any name that starts with `id_`.
+open_names([_, stem, number, ext]) := env_file_names(stem, number, ext) | ssh_key_names(stem, ext)
+
+env_file_names(stem, number, ext) := {concat("", [".env.", ext])} if {
+	ext != ""
+	short_start("env", stem, number)
+} else := set()
+
+ssh_key_names(stem, ext) := {concat("", [stem, dotted(ext)])} if {
+	startswith(stem, "id_")
+} else := {concat("", ["id_", dotted(ext)])} if {
+	regex.match(`^id[0-9a-f]{4}$`, stem)
+} else := set()
+
+dotted(ext) := "" if ext == ""
+
+dotted(ext) := concat("", [".", ext]) if ext != ""
+
 # Windows. A wildcard, a change of folder, a list of files and `xargs -I{}` reach a
 # file that no word of the command names. The engine makes each such name once, in
 # `opens` of the command, through one meter (`shell/opens.ts` of Arbiter Core): the
-# rules below test each name once, so their time grows with the names, and a text
-# with more names than the meter allows is opaque (`too_many_names`) and gets ASK.
+# rules below test each name once, so their time grows with the names. When a call
+# has more names than the meter allows, the engine does not read it and refuses it.
 # PowerShell and the programs of Windows take `*` to select names that start with a
 # dot also.
 
@@ -447,7 +582,8 @@ home_folder(parts, at) if {
 opens_nothing := not_readers | {"du", "df", "find", "file", "realpath", "readlink", "basename", "dirname", "cd", "pushd"}
 
 # Each name of a secret has one of these texts in lower case, so one test rules out most names.
-secret_marks := `\.env|\.netrc|\.npmrc|\.git-credentials|\.kube|\.docker|\.ssh|\.aws|\.config|appdata|ntuser\.dat|system32`
+# `~` and a digit is the mark of a short name of Windows.
+secret_marks := `\.env|\.netrc|\.npmrc|\.git-credentials|\.kube|\.docker|\.ssh|\.aws|\.config|appdata|ntuser\.dat|system32|~[0-9]`
 
 selects_secret(path, _) if secret_path(path)
 
