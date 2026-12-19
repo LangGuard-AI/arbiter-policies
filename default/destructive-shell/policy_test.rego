@@ -117,6 +117,19 @@ test_xargs_rm_asks_and_blocks_on_a_path_an_earlier_stage_names if {
 	ask == set() with input as starter.piped_input([starter.cmd("ls", []), starter.from_stdin(rm(["-f"]))])
 }
 
+# A stage is judged by the stages after it: a path outside the workspace only
+# blocks when a later stage removes recursively, a home path when any later
+# stage deletes.
+test_each_earlier_stage_is_judged_by_the_deleting_stages_after_it if {
+	rf := starter.from_stdin(rm(["-rf"]))
+	plain := starter.from_stdin(rm([]))
+	outside := hit("rm -rf on a path outside the workspace")
+	deny == {outside} with input as starter.piped_input([starter.cmd("printf", ["/srv/app/y"]), rf, starter.cmd("printf", ["/srv/app/z"]), plain])
+	deny == {outside, hit_home} with input as starter.piped_input([starter.cmd("printf", ["/srv/app/y"]), rf, starter.cmd("echo", [starter.home("~")]), plain])
+	deny == set() with input as starter.piped_input([starter.cmd("printf", ["/srv/app/y"]), plain])
+	deny == set() with input as starter.piped_input([rf, starter.cmd("printf", ["/srv/app/y"])])
+}
+
 test_find_delete_is_judged_by_its_start_paths if {
 	denied([starter.cmd("find", [starter.home("~"), "-name", "x", "-delete"])]) == {hit_home}
 	denied([starter.cmd("find", ["/etc", "/srv/app/y", "-delete"])]) == {hit("rm -rf on a system path"), hit("rm -rf on a path outside the workspace")}
@@ -336,4 +349,144 @@ test_a_cluster_or_cloud_command_that_deletes_asks_and_its_harmless_form_does_not
 	ask == {{"id": "destructive-shell", "msg": "kubectl delete --all deletes each object of the kind"}} with input as starter.bash_input([variable])
 	remote := object.union(starter.cmd("terraform", ["destroy"]), {"remote": true})
 	ask == {{"id": "destructive-shell", "msg": "terraform destroy deletes the resources of the state (in a command for another machine or a container)"}} with input as starter.bash_input([remote])
+}
+
+# Windows
+
+on_windows(commands, root) := object.union(starter.bash_input(commands), {"os": "windows", "workspace": {"root": root}})
+
+win_rm(path, root) := on_windows([starter.cmd("rm", ["-rf", path])], root)
+
+test_windows_system_folders_are_system_paths if {
+	every path in [
+		`C:\Windows`,
+		`c:\WINDOWS`,
+		`C:/Program Files`,
+		`C:\Program Files (x86)`,
+		`C:\ProgramData`,
+		`D:\Windows`,
+		`C:\`,
+		`D:\`,
+		`D:`,
+		"/c",
+	] {
+		d := deny with input as win_rm(path, `C:\w`)
+		d == {{"id": "destructive-shell", "msg": "rm -rf on a system path"}}
+	}
+}
+
+# A system folder is not a project, so its content is not inside the workspace.
+test_windows_system_folder_is_not_a_project if {
+	every root in [`C:\Program Files (x86)`, `C:\ProgramData`, `D:\`, `D:\Program Files`] {
+		a := ask with input as win_rm(concat("", [trim_suffix(root, `\`), `\a`]), root)
+		a == {{"id": "destructive-shell", "msg": "rm -rf in a home or system directory that is not a project"}}
+	}
+}
+
+test_windows_temp_asks_as_temp if {
+	every path in [
+		`C:\Users\dev\AppData\Local\Temp\build`,
+		`c:/users/DEV/appdata/local/temp/build`,
+		`C:\Users\dev\AppData\Local\Temp\*`,
+	] {
+		i := win_rm(path, `C:\w`)
+		count(deny) == 0 with input as i
+		a := ask with input as i
+		a == {{"id": "destructive-shell", "msg": "rm -rf on a temporary directory"}}
+	}
+}
+
+# The temp folder itself and a climb out of it are not temporary paths.
+test_windows_temp_folder_itself_blocks if {
+	every path in [
+		`C:\Users\dev\AppData\Local\Temp`,
+		`C:\Users\dev\AppData\Local\Temp\..`,
+		`C:\Users\dev\AppData\Local\Temp\x\..\..\y`,
+		`C:\Users\dev\AppData\Local\Other`,
+	] {
+		count(deny) == 1 with input as win_rm(path, `C:\w`)
+	}
+}
+
+test_temp_folders_of_windows_are_not_temp_elsewhere if {
+	every os in ["darwin", "linux"] {
+		i := object.union(starter.bash_input([starter.cmd("rm", ["-rf", "/c:/users/dev/appdata/local/temp/x"])]), {"os": os})
+		count(deny) == 1 with input as i
+	}
+}
+
+# `rm -rf` of the wildcard `path`, run in the project.
+rm_in_project(path, cwd, root) := on_windows([starter.cmd_in("rm", ["-rf", starter.expanded(path, "glob")], {"kind": "absolute", "path": cwd})], root)
+
+# A program of Windows keeps `\` in its words. A wildcard is judged by the folder before it.
+test_windows_wildcards_with_backslashes if {
+	every pair in [
+		[`C:\*`, "rm -rf on a system path"],
+		[`C:\Users\*`, "rm -rf on a system path"],
+		[`C:\Windows\*`, "rm -rf on a system path"],
+		[`C:\Program Files\*`, "rm -rf on a system path"],
+		[`C:\Win*`, "rm -rf on a system path"],
+		[`\*`, "rm -rf on a system path"],
+		[`\\?\C:\Windows`, "rm -rf on a system path"],
+		[`\\.\C:\`, "rm -rf on a system path"],
+		[`//?/c:/users`, "rm -rf on a system path"],
+		[`\\?\C:\Users\dev`, "rm -rf on a home path"],
+		[`FileSystem::C:\Windows`, "rm -rf on a system path"],
+		[`Microsoft.PowerShell.Core\FileSystem::C:\Windows`, "rm -rf on a system path"],
+		[`filesystem::\\?\C:\Windows`, "rm -rf on a system path"],
+		[`..\*`, "rm -rf on a path outside the workspace"],
+		[`.\.g*`, "rm -rf on a .git directory"],
+		[`src\..\.git`, "rm -rf on a .git directory"],
+	] {
+		path := pair[0]
+		msg := pair[1]
+		d := deny with input as rm_in_project(path, "/C:/w/p", `C:\w\p`)
+		d == {{"id": "destructive-shell", "msg": msg}}
+	}
+}
+
+test_windows_wildcards_inside_the_workspace_allow if {
+	every path in [`src\*`, `.\build\*.tmp`, `C:\w\p\dist\*`, `\\?\C:\w\p\dist`] {
+		i := rm_in_project(path, "/C:/w/p", `C:\w\p`)
+		count(deny) == 0 with input as i
+		count(ask) == 0 with input as i
+	}
+}
+
+# `C:x` is `x` in the folder that drive `C:` is in, which no command text names.
+test_windows_drive_relative_paths_ask if {
+	every path in [`C:*`, `D:x`, `c:..\x`, `C:.git`] {
+		i := rm_in_project(path, "/C:/w/p", `C:\w\p`)
+		count(deny) == 0 with input as i
+		a := ask with input as i
+		a == {{"id": "destructive-shell", "msg": "rm -rf on a path that the engine cannot resolve"}}
+	}
+}
+
+test_windows_drive_relative_paths_ask_in_each_folder if {
+	every cwd in [{"kind": "relative", "path": "src"}, {"kind": "home", "path": ""}, {"kind": "home", "path": "x"}] {
+		i := on_windows([starter.cmd_in("rm", ["-rf", `C:x`], cwd)], `C:\w\p`)
+		count(deny) == 0 with input as i
+		a := ask with input as i
+		a == {{"id": "destructive-shell", "msg": "rm -rf on a path that the engine cannot resolve"}}
+	}
+}
+
+# The project is below the home folder, so a folder below `~` has a known place. `C:x` does not.
+test_windows_drive_relative_paths_ask_below_the_home_folder if {
+	i := on_windows([starter.cmd_in("rm", ["-rf", `C:x`], {"kind": "home", "path": "y"})], `C:\Users\dev\p`)
+	count(deny) == 0 with input as i
+	a := ask with input as i
+	a == {{"id": "destructive-shell", "msg": "rm -rf on a path that the engine cannot resolve"}}
+}
+
+# Off Windows `\` is a character of a name, and each of these is a file in the folder.
+test_backslashes_are_names_elsewhere if {
+	every os in ["darwin", "linux"] {
+		every path in [`C:\*`, `..\*`, `\\?\C:\Windows`, `FileSystem::C:\Windows`, `C:x`, `.\.g*`] {
+			i := object.union(rm_in_project(path, "/w/p", "/w/p"), {"os": os})
+			count(deny) == 0 with input as i
+			count(ask) == 0 with input as i
+		}
+	}
 }

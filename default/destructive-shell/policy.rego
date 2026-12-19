@@ -406,15 +406,17 @@ ask contains {"id": "destructive-shell", "msg": starter.where(c, "inline code th
 	count(c.inline.risky) > 0
 }
 
+# `echo ~ | xargs rm -rf` deletes what the stages before it print. Each earlier
+# stage is judged one time, against the last stage after it that deletes and
+# the last one that removes recursively, so the rule is linear in the pipeline.
 deny contains {"id": "destructive-shell", "msg": msg} if {
 	some p in starter.shell_pipelines
-	some b, stage in p
-	some fed in starter.stage_commands(stage)
-	fed.appended
-	deletes_data(fed)
-	some earlier in array.slice(p, 0, b)
+	deleting := [b | some b, stage in p; some fed in starter.stage_commands(stage); fed.appended; deletes_data(fed)]
+	count(deleting) > 0
+	recursive := max(array.concat([-1], [b | some b, stage in p; some fed in starter.stage_commands(stage); fed.appended; deletes_data(fed); recursive_remove(fed)]))
+	some a, earlier in array.slice(p, 0, max(deleting))
 	some c in starter.stage_commands(earlier)
-	msg := fed_block(fed, c)
+	msg := fed_block(a < recursive, c)
 }
 
 fed_block(_, c) := msg if {
@@ -424,15 +426,16 @@ fed_block(_, c) := msg if {
 	not filtered_in_root(c, msg)
 }
 
-fed_block(fed, c) := msg if {
+# `recursive`: a later stage removes recursively what this one prints.
+fed_block(recursive, c) := msg if {
 	not c.use.program == "find"
 	some t in c.args
 	class := starter.path_class(c.cwd, t)
 	msg := block_message[class]
-	fed_judges(fed, class)
+	fed_judges(recursive, class)
 }
 
-fed_judges(fed, _) if recursive_remove(fed)
+fed_judges(true, _)
 
 fed_judges(_, class) if class in {"home", "system"}
 
