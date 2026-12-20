@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "title": "Block public Drive links and ask before Drive sharing",
+  "description": "Blocks a Google Drive share to anyone, and asks before each other share, through an MCP tool, gwscli, gws, GAM or a direct API call.",
+  "version": 1,
+  "min_engine": "0.1.0",
+  "author": "LangGuard",
+  "status": "active"
+}
