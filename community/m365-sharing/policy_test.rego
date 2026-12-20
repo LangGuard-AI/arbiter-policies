@@ -3,55 +3,60 @@ package arbiter.custom.m365_sharing_test
 import data.arbiter.custom.m365_sharing as policy
 import rego.v1
 
+# example: curl -sd of an anonymous createLink  (expect BLOCK)
+test_0_curl_sd_of_an_anonymous_createlink if {
+	count(policy.deny) > 0 with input as {"tool": {"name": "Bash", "kind": "shell", "sent_name": "Bash", "input": {"command": "curl -sd {\"scope\":\"anonymous\"} https://graph.microsoft.com/v1.0/me/drive/items/01AB/createLink"}}, "shell": {"commands": [{"name": "curl", "args": [{"value": "-sd", "expands": [], "resolution": "literal"}, {"value": "{\"scope\":\"anonymous\"}", "expands": [], "resolution": "literal"}, {"value": "https://graph.microsoft.com/v1.0/me/drive/items/01AB/createLink", "expands": [], "resolution": "literal"}], "wrappers": [], "appended": false, "assignments": [], "redirections": [], "cwd": {"kind": "absolute", "path": "/work/app"}, "opaque": null, "use": null, "inline": null, "remote": false, "program": null, "writes": [], "targets": [], "names": [], "finder": null, "parent": null}], "pipelines": [], "rehomed": false}, "workspace": {"root": "/work/app"}, "os": "linux"}
+}
+
 # example: createLink with anonymous scope  (expect BLOCK)
-test_0_createlink_with_anonymous_scope if {
+test_1_createlink_with_anonymous_scope if {
 	count(policy.deny) > 0 with input as {"tool": {"name": "mcp__workiq__do_action", "kind": "other", "sent_name": "mcp__workiq__do_action", "input": {"actionUrl": "/me/drive/items/01AB/createLink", "jsonBody": "{\"type\":\"view\",\"scope\":\"anonymous\"}"}}, "harness": "claude-code", "phase": "enforce", "os": "darwin"}
 }
 
 # example: createLink with organization scope  (expect ASK)
-test_1_createlink_with_organization_scope if {
+test_2_createlink_with_organization_scope if {
 	count(policy.ask) > 0 with input as {"tool": {"name": "mcp__workiq__do_action", "kind": "other", "sent_name": "mcp__workiq__do_action", "input": {"actionUrl": "/me/drive/items/01AB/createLink", "jsonBody": "{\"type\":\"view\",\"scope\":\"organization\"}"}}, "harness": "claude-code", "phase": "enforce", "os": "darwin"}
 }
 
 # example: invite on a drive item  (expect ASK)
-test_2_invite_on_a_drive_item if {
+test_3_invite_on_a_drive_item if {
 	count(policy.ask) > 0 with input as {"tool": {"name": "mcp__workiq__do_action", "kind": "other", "sent_name": "mcp__workiq__do_action", "input": {"actionUrl": "/me/drive/items/01AB/invite", "jsonBody": "{}"}}, "harness": "claude-code", "phase": "enforce", "os": "darwin"}
 }
 
 # example: m365 spo file sharinglink add --scope anonymous  (expect BLOCK)
-test_3_m365_spo_file_sharinglink_add_scope_anonymous if {
+test_4_m365_spo_file_sharinglink_add_scope_anonymous if {
 	count(policy.deny) > 0 with input as {"tool": {"name": "Bash", "kind": "shell", "sent_name": "Bash", "input": {"command": "m365 spo file sharinglink add --webUrl https://contoso.sharepoint.com/sites/x --fileUrl /sites/x/Shared Documents/a.docx --type view --scope anonymous"}}, "shell": {"commands": [{"name": "m365", "args": [{"value": "spo", "expands": [], "resolution": "literal"}, {"value": "file", "expands": [], "resolution": "literal"}, {"value": "sharinglink", "expands": [], "resolution": "literal"}, {"value": "add", "expands": [], "resolution": "literal"}, {"value": "--webUrl", "expands": [], "resolution": "literal"}, {"value": "https://contoso.sharepoint.com/sites/x", "expands": [], "resolution": "literal"}, {"value": "--fileUrl", "expands": [], "resolution": "literal"}, {"value": "/sites/x/Shared Documents/a.docx", "expands": [], "resolution": "literal"}, {"value": "--type", "expands": [], "resolution": "literal"}, {"value": "view", "expands": [], "resolution": "literal"}, {"value": "--scope", "expands": [], "resolution": "literal"}, {"value": "anonymous", "expands": [], "resolution": "literal"}], "wrappers": [], "appended": false, "assignments": [], "redirections": [], "cwd": {"kind": "absolute", "path": "/work/app"}, "opaque": null, "use": null, "inline": null, "remote": false, "program": null, "writes": [], "targets": [], "names": [], "finder": null, "parent": null}], "pipelines": [], "rehomed": false}, "workspace": {"root": "/work/app"}, "os": "linux"}
 }
 
 # example: m365 spo folder sharinglink add --scope=organization  (expect ASK)
-test_4_m365_spo_folder_sharinglink_add_scope_organization if {
+test_5_m365_spo_folder_sharinglink_add_scope_organization if {
 	count(policy.ask) > 0 with input as {"tool": {"name": "Bash", "kind": "shell", "sent_name": "Bash", "input": {"command": "m365 spo folder sharinglink add --webUrl https://contoso.sharepoint.com/sites/x --url /sites/x/Shared Documents/f --type view --scope=organization"}}, "shell": {"commands": [{"name": "m365", "args": [{"value": "spo", "expands": [], "resolution": "literal"}, {"value": "folder", "expands": [], "resolution": "literal"}, {"value": "sharinglink", "expands": [], "resolution": "literal"}, {"value": "add", "expands": [], "resolution": "literal"}, {"value": "--webUrl", "expands": [], "resolution": "literal"}, {"value": "https://contoso.sharepoint.com/sites/x", "expands": [], "resolution": "literal"}, {"value": "--url", "expands": [], "resolution": "literal"}, {"value": "/sites/x/Shared Documents/f", "expands": [], "resolution": "literal"}, {"value": "--type", "expands": [], "resolution": "literal"}, {"value": "view", "expands": [], "resolution": "literal"}, {"value": "--scope=organization", "expands": [], "resolution": "literal"}], "wrappers": [], "appended": false, "assignments": [], "redirections": [], "cwd": {"kind": "absolute", "path": "/work/app"}, "opaque": null, "use": null, "inline": null, "remote": false, "program": null, "writes": [], "targets": [], "names": [], "finder": null, "parent": null}], "pipelines": [], "rehomed": false}, "workspace": {"root": "/work/app"}, "os": "linux"}
 }
 
 # example: curl POST of an anonymous createLink  (expect BLOCK)
-test_5_curl_post_of_an_anonymous_createlink if {
+test_6_curl_post_of_an_anonymous_createlink if {
 	count(policy.deny) > 0 with input as {"tool": {"name": "Bash", "kind": "shell", "sent_name": "Bash", "input": {"command": "curl -X POST https://graph.microsoft.com/v1.0/me/drive/items/01AB/createLink -d {\"type\":\"view\",\"scope\":\"anonymous\"}"}}, "shell": {"commands": [{"name": "curl", "args": [{"value": "-X", "expands": [], "resolution": "literal"}, {"value": "POST", "expands": [], "resolution": "literal"}, {"value": "https://graph.microsoft.com/v1.0/me/drive/items/01AB/createLink", "expands": [], "resolution": "literal"}, {"value": "-d", "expands": [], "resolution": "literal"}, {"value": "{\"type\":\"view\",\"scope\":\"anonymous\"}", "expands": [], "resolution": "literal"}], "wrappers": [], "appended": false, "assignments": [], "redirections": [], "cwd": {"kind": "absolute", "path": "/work/app"}, "opaque": null, "use": null, "inline": null, "remote": false, "program": null, "writes": [], "targets": [], "names": [], "finder": null, "parent": null}], "pipelines": [], "rehomed": false}, "workspace": {"root": "/work/app"}, "os": "linux"}
 }
 
 # example: az rest POST to invite  (expect ASK)
-test_6_az_rest_post_to_invite if {
+test_7_az_rest_post_to_invite if {
 	count(policy.ask) > 0 with input as {"tool": {"name": "Bash", "kind": "shell", "sent_name": "Bash", "input": {"command": "az rest --method post --uri https://graph.microsoft.com/v1.0/me/drive/items/01AB/invite --body {\"recipients\": [{\"email\": \"a@example.com\"}], \"roles\": [\"read\"]}"}}, "shell": {"commands": [{"name": "az", "args": [{"value": "rest", "expands": [], "resolution": "literal"}, {"value": "--method", "expands": [], "resolution": "literal"}, {"value": "post", "expands": [], "resolution": "literal"}, {"value": "--uri", "expands": [], "resolution": "literal"}, {"value": "https://graph.microsoft.com/v1.0/me/drive/items/01AB/invite", "expands": [], "resolution": "literal"}, {"value": "--body", "expands": [], "resolution": "literal"}, {"value": "{\"recipients\": [{\"email\": \"a@example.com\"}], \"roles\": [\"read\"]}", "expands": [], "resolution": "literal"}], "wrappers": [], "appended": false, "assignments": [], "redirections": [], "cwd": {"kind": "absolute", "path": "/work/app"}, "opaque": null, "use": null, "inline": null, "remote": false, "program": null, "writes": [], "targets": [], "names": [], "finder": null, "parent": null}], "pipelines": [], "rehomed": false}, "workspace": {"root": "/work/app"}, "os": "linux"}
 }
 
 # example: copy of a drive item  (expect no match)
-test_7_copy_of_a_drive_item if {
+test_8_copy_of_a_drive_item if {
 	count(policy.ask) == 0 with input as {"tool": {"name": "mcp__workiq__do_action", "kind": "other", "sent_name": "mcp__workiq__do_action", "input": {"actionUrl": "/me/drive/items/01AB/copy", "jsonBody": "{}"}}, "harness": "claude-code", "phase": "enforce", "os": "darwin"}
 	count(policy.deny) == 0 with input as {"tool": {"name": "mcp__workiq__do_action", "kind": "other", "sent_name": "mcp__workiq__do_action", "input": {"actionUrl": "/me/drive/items/01AB/copy", "jsonBody": "{}"}}, "harness": "claude-code", "phase": "enforce", "os": "darwin"}
 }
 
 # example: m365 spo file sharinglink list  (expect no match)
-test_8_m365_spo_file_sharinglink_list if {
+test_9_m365_spo_file_sharinglink_list if {
 	count(policy.ask) == 0 with input as {"tool": {"name": "Bash", "kind": "shell", "sent_name": "Bash", "input": {"command": "m365 spo file sharinglink list --webUrl https://contoso.sharepoint.com/sites/x --fileUrl /sites/x/Shared Documents/a.docx"}}, "shell": {"commands": [{"name": "m365", "args": [{"value": "spo", "expands": [], "resolution": "literal"}, {"value": "file", "expands": [], "resolution": "literal"}, {"value": "sharinglink", "expands": [], "resolution": "literal"}, {"value": "list", "expands": [], "resolution": "literal"}, {"value": "--webUrl", "expands": [], "resolution": "literal"}, {"value": "https://contoso.sharepoint.com/sites/x", "expands": [], "resolution": "literal"}, {"value": "--fileUrl", "expands": [], "resolution": "literal"}, {"value": "/sites/x/Shared Documents/a.docx", "expands": [], "resolution": "literal"}], "wrappers": [], "appended": false, "assignments": [], "redirections": [], "cwd": {"kind": "absolute", "path": "/work/app"}, "opaque": null, "use": null, "inline": null, "remote": false, "program": null, "writes": [], "targets": [], "names": [], "finder": null, "parent": null}], "pipelines": [], "rehomed": false}, "workspace": {"root": "/work/app"}, "os": "linux"}
 	count(policy.deny) == 0 with input as {"tool": {"name": "Bash", "kind": "shell", "sent_name": "Bash", "input": {"command": "m365 spo file sharinglink list --webUrl https://contoso.sharepoint.com/sites/x --fileUrl /sites/x/Shared Documents/a.docx"}}, "shell": {"commands": [{"name": "m365", "args": [{"value": "spo", "expands": [], "resolution": "literal"}, {"value": "file", "expands": [], "resolution": "literal"}, {"value": "sharinglink", "expands": [], "resolution": "literal"}, {"value": "list", "expands": [], "resolution": "literal"}, {"value": "--webUrl", "expands": [], "resolution": "literal"}, {"value": "https://contoso.sharepoint.com/sites/x", "expands": [], "resolution": "literal"}, {"value": "--fileUrl", "expands": [], "resolution": "literal"}, {"value": "/sites/x/Shared Documents/a.docx", "expands": [], "resolution": "literal"}], "wrappers": [], "appended": false, "assignments": [], "redirections": [], "cwd": {"kind": "absolute", "path": "/work/app"}, "opaque": null, "use": null, "inline": null, "remote": false, "program": null, "writes": [], "targets": [], "names": [], "finder": null, "parent": null}], "pipelines": [], "rehomed": false}, "workspace": {"root": "/work/app"}, "os": "linux"}
 }
 
 # example: curl GET of item permissions  (expect no match)
-test_9_curl_get_of_item_permissions if {
+test_10_curl_get_of_item_permissions if {
 	count(policy.ask) == 0 with input as {"tool": {"name": "Bash", "kind": "shell", "sent_name": "Bash", "input": {"command": "curl https://graph.microsoft.com/v1.0/me/drive/items/01AB/permissions"}}, "shell": {"commands": [{"name": "curl", "args": [{"value": "https://graph.microsoft.com/v1.0/me/drive/items/01AB/permissions", "expands": [], "resolution": "literal"}], "wrappers": [], "appended": false, "assignments": [], "redirections": [], "cwd": {"kind": "absolute", "path": "/work/app"}, "opaque": null, "use": null, "inline": null, "remote": false, "program": null, "writes": [], "targets": [], "names": [], "finder": null, "parent": null}], "pipelines": [], "rehomed": false}, "workspace": {"root": "/work/app"}, "os": "linux"}
 	count(policy.deny) == 0 with input as {"tool": {"name": "Bash", "kind": "shell", "sent_name": "Bash", "input": {"command": "curl https://graph.microsoft.com/v1.0/me/drive/items/01AB/permissions"}}, "shell": {"commands": [{"name": "curl", "args": [{"value": "https://graph.microsoft.com/v1.0/me/drive/items/01AB/permissions", "expands": [], "resolution": "literal"}], "wrappers": [], "appended": false, "assignments": [], "redirections": [], "cwd": {"kind": "absolute", "path": "/work/app"}, "opaque": null, "use": null, "inline": null, "remote": false, "program": null, "writes": [], "targets": [], "names": [], "finder": null, "parent": null}], "pipelines": [], "rehomed": false}, "workspace": {"root": "/work/app"}, "os": "linux"}
 }
