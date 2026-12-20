@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "title": "Ask before an agent sends a Gmail or Google Chat message",
+  "description": "Asks before an agent sends, replies to or forwards a Gmail or Google Chat message through an MCP tool, gwscli, gws, GAM or a direct API call.",
+  "version": 1,
+  "min_engine": "0.1.0",
+  "author": "LangGuard",
+  "status": "active"
+}
