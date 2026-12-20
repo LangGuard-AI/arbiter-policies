@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "title": "Ask before an agent deletes Google Workspace data",
+  "description": "Asks before an agent deletes a Google Calendar event or a task through an MCP tool, or deletes or trashes Google Workspace data through gwscli, gws, GAM or a direct API call.",
+  "version": 1,
+  "min_engine": "0.1.0",
+  "author": "LangGuard",
+  "status": "active"
+}
