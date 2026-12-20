@@ -66,21 +66,38 @@ method(c) := upper(ms[count(ms) - 1]) if {
 	count(ms) > 0
 } else := implied_method(c)
 
-explicit_methods(c) := array.concat(option_values(c, {"-X", "--request"}), [substring(s, 2, -1) | some s in vals(c); regex.match(`^-X.`, s)]) if c.name == "curl"
+explicit_methods(c) := [m | some i, s in vals(c); m := curl_x(vals(c), i, s)] if c.name == "curl"
 
 explicit_methods(c) := option_values(c, {"--method"}) if c.name == "wget"
 
 explicit_methods(c) := option_values(c, {"--method", "-m"}) if c.name in {"az", "m365"}
 
-explicit_methods(c) := [w | w := words(c)[0]; regex.match(`(?i)^(get|post|put|patch|delete|head|options)$`, w)] if c.name in {"http", "https"}
+# HTTPie: an upper-case method word, or a lower-case one as the first word.
+explicit_methods(c) := array.concat([w | w := words(c)[0]; regex.match(`^(get|post|put|patch|delete|head|options)$`, w)], [w | some w in words(c); regex.match(`^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$`, w)]) if c.name in {"http", "https"}
 
-curl_body_options := {"-d", "--data", "--json", "-F", "--form", "-T", "--upload-file"}
+# curl reads short options together, as in `-sX DELETE`, `-sXDELETE` and `-sSd body`.
+# These are curl short options that take no value.
+curl_flags := `^-[sSvkLifgGINnqjJORlMpZ0-9#]*`
+
+curl_x(vs, i, s) := vs[i + 1] if s == "--request"
+
+curl_x(_, _, s) := substring(s, 10, -1) if startswith(s, "--request=")
+
+curl_x(vs, i, s) := vs[i + 1] if regex.match(concat("", [curl_flags, `X$`]), s)
+
+curl_x(_, _, s) := regex.replace(s, concat("", [curl_flags, `X`]), "") if regex.match(concat("", [curl_flags, `X.`]), s)
+
+curl_body(s) if regex.match(concat("", [curl_flags, `[dFT]`]), s)
+
+curl_body(s) if {
+	some f in {"--data", "--json", "--form", "--upload-file"}
+	startswith(s, f)
+}
 
 implied_method(c) := "POST" if {
 	c.name == "curl"
 	some s in vals(c)
-	some f in curl_body_options
-	startswith(s, f)
+	curl_body(s)
 } else := "POST" if {
 	c.name == "wget"
 	some s in vals(c)
@@ -90,6 +107,10 @@ implied_method(c) := "POST" if {
 	c.name in {"http", "https"}
 	some s in words(c)
 	regex.match(`^[^=:@/]+:?=([^=]|$)`, s)
+} else := "POST" if {
+	c.name in {"http", "https"}
+	some s in vals(c)
+	startswith(s, "--raw")
 } else := "GET" if {
 	c.name in {"curl", "wget", "http", "https", "m365"}
 } else := "UNKNOWN"
@@ -104,8 +125,9 @@ http_word(c, pattern) if {
 	regex.match(pattern, s)
 }
 
-# A Microsoft Graph URL, or the `@graph` and `@graphbeta` tokens of `m365 request`.
-graph_host := `(?i)(graph\.microsoft\.com/(v1\.0|beta)/|^@graph(beta)?/)`
+# A Microsoft Graph URL, with or without a port, or the `@graph` and `@graphbeta`
+# tokens of `m365 request`, also in `--url=@graph/...`.
+graph_host := `(?i)(graph\.microsoft\.com(:\d+)?/(v1\.0|beta)/|(^|=)@graph(beta)?/)`
 
 # An HTTP command with a Graph URL whose path matches the pattern.
 graph_call(c, path) if {
@@ -134,7 +156,7 @@ ask contains {"id": "m365-ask-before-send", "msg": "create_entity posts a Teams 
 }
 
 # The CLI for Microsoft 365 (m365).
-m365_send_commands := {"outlook mail send", "spo mail send", "teams chat message send"}
+m365_send_commands := {"outlook mail send", "spo mail send", "teams chat message send", "teams message send"}
 
 ask contains {"id": "m365-ask-before-send", "msg": sprintf("m365 %s sends a message", [cmd])} if {
 	some c in commands
