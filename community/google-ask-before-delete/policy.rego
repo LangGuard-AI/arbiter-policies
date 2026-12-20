@@ -1,4 +1,4 @@
-# description: Asks before an agent deletes a Google Calendar event or a task through an MCP tool, or deletes or trashes Google Workspace data through gwscli, gws, GAM or a direct API call.
+# description: Asks before an agent deletes or trashes Google Workspace data through an MCP tool, gwscli, gws, GAM or a direct API call.
 package arbiter.custom.google_ask_before_delete
 
 import rego.v1
@@ -66,21 +66,38 @@ method(c) := upper(ms[count(ms) - 1]) if {
 	count(ms) > 0
 } else := implied_method(c)
 
-explicit_methods(c) := array.concat(option_values(c, {"-X", "--request"}), [substring(s, 2, -1) | some s in vals(c); regex.match(`^-X.`, s)]) if c.name == "curl"
+explicit_methods(c) := [m | some i, s in vals(c); m := curl_x(vals(c), i, s)] if c.name == "curl"
 
 explicit_methods(c) := option_values(c, {"--method"}) if c.name == "wget"
 
 explicit_methods(c) := option_values(c, {"--method", "-m"}) if c.name in {"az", "m365"}
 
-explicit_methods(c) := [w | w := words(c)[0]; regex.match(`(?i)^(get|post|put|patch|delete|head|options)$`, w)] if c.name in {"http", "https"}
+# HTTPie: an upper-case method word, or a lower-case one as the first word.
+explicit_methods(c) := array.concat([w | w := words(c)[0]; regex.match(`^(get|post|put|patch|delete|head|options)$`, w)], [w | some w in words(c); regex.match(`^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$`, w)]) if c.name in {"http", "https"}
 
-curl_body_options := {"-d", "--data", "--json", "-F", "--form", "-T", "--upload-file"}
+# curl reads short options together, as in `-sX DELETE`, `-sXDELETE` and `-sSd body`.
+# These are curl short options that take no value.
+curl_flags := `^-[sSvkLifgGINnqjJORlMpZ0-9#]*`
+
+curl_x(vs, i, s) := vs[i + 1] if s == "--request"
+
+curl_x(_, _, s) := substring(s, 10, -1) if startswith(s, "--request=")
+
+curl_x(vs, i, s) := vs[i + 1] if regex.match(concat("", [curl_flags, `X$`]), s)
+
+curl_x(_, _, s) := regex.replace(s, concat("", [curl_flags, `X`]), "") if regex.match(concat("", [curl_flags, `X.`]), s)
+
+curl_body(s) if regex.match(concat("", [curl_flags, `[dFT]`]), s)
+
+curl_body(s) if {
+	some f in {"--data", "--json", "--form", "--upload-file"}
+	startswith(s, f)
+}
 
 implied_method(c) := "POST" if {
 	c.name == "curl"
 	some s in vals(c)
-	some f in curl_body_options
-	startswith(s, f)
+	curl_body(s)
 } else := "POST" if {
 	c.name == "wget"
 	some s in vals(c)
@@ -90,6 +107,10 @@ implied_method(c) := "POST" if {
 	c.name in {"http", "https"}
 	some s in words(c)
 	regex.match(`^[^=:@/]+:?=([^=]|$)`, s)
+} else := "POST" if {
+	c.name in {"http", "https"}
+	some s in vals(c)
+	startswith(s, "--raw")
 } else := "GET" if {
 	c.name in {"curl", "wget", "http", "https", "m365"}
 } else := "UNKNOWN"
@@ -104,7 +125,8 @@ http_word(c, pattern) if {
 	regex.match(pattern, s)
 }
 
-delete_tools := {"delete_event", "delete_task"}
+# Google's Calendar, Tasks, Gmail and Drive MCP tools that delete or trash.
+delete_tools := {"delete_event", "delete_task", "delete_draft", "delete_label", "trash_message", "trash_thread", "trash_file"}
 
 ask contains {"id": "google-ask-before-delete", "msg": sprintf("%s deletes an item", [mcp_tool])} if {
 	mcp_tool in delete_tools
@@ -144,12 +166,12 @@ ask contains {"id": "google-ask-before-delete", "msg": sprintf("gam %s deletes d
 # batchDelete.
 ask contains {"id": "google-ask-before-delete", "msg": sprintf("%s sends a DELETE request to a Google API", [c.name])} if {
 	some c in commands
-	http_word(c, `(?i)googleapis\.com/`)
+	http_word(c, `(?i)googleapis\.com(:\d+)?/`)
 	method(c) == "DELETE"
 }
 
 ask contains {"id": "google-ask-before-delete", "msg": sprintf("%s trashes or deletes Gmail messages", [c.name])} if {
 	some c in commands
-	http_word(c, `(?i)googleapis\.com/gmail/v1/users/[^/]+/(messages|threads)/([^/]+/trash|batchDelete)`)
+	http_word(c, `(?i)googleapis\.com(:\d+)?/gmail/v1/users/[^/]+/(messages|threads)/([^/]+/trash|batchDelete)`)
 	writes(c)
 }
