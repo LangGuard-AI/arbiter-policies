@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "title": "Ask before an agent deletes a Microsoft 365 item",
+  "description": "Asks before an agent deletes a Microsoft 365 item through the Work IQ MCP server, a remove command of the CLI for Microsoft 365 or a DELETE request to Microsoft Graph.",
+  "version": 1,
+  "min_engine": "0.1.0",
+  "author": "LangGuard",
+  "status": "active"
+}
