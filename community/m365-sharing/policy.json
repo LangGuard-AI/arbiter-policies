@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "title": "Block anonymous Microsoft 365 links and ask before file sharing",
+  "description": "Blocks an anonymous sharing link, and asks before each other sharing link or invitation, through the Work IQ MCP server, the CLI for Microsoft 365 or a direct Microsoft Graph call.",
+  "version": 1,
+  "min_engine": "0.1.0",
+  "author": "LangGuard",
+  "status": "active"
+}
