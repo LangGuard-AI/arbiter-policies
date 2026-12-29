@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "title": "Ask before an agent sends Microsoft 365 mail or a Teams message",
+  "description": "Asks before an agent sends, replies to or forwards mail, or posts a Teams chat or channel message, through the Work IQ MCP server, the CLI for Microsoft 365 or a direct Microsoft Graph call.",
+  "version": 1,
+  "min_engine": "0.1.0",
+  "author": "LangGuard",
+  "status": "active"
+}
